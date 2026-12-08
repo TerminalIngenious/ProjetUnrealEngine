@@ -74,3 +74,11 @@ Plugins/**/Intermediate/*
 
 # Cache files for the editor to use
 DerivedDataCache/*
+/Binaries/
+/Intermediate/
+/Saved/
+/DerivedDataCache/
+Binaries/
+Intermediate/
+Saved/
+DerivedDataCache/

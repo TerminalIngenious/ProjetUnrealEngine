@@ -1,0 +1,68 @@
+#include "JerricanTestSubsystem.h"
+
+#include "Jerrican.h"
+#include "Engine/World.h"
+#include "GameFramework/Pawn.h"
+#include "Kismet/GameplayStatics.h"
+
+bool UJerricanTestSubsystem::DoesSupportWorldType(const EWorldType::Type WorldType) const
+{
+	// Seulement en jeu (Play dans l'editeur ou jeu package), jamais dans l'editeur lui-meme
+	return WorldType == EWorldType::Game || WorldType == EWorldType::PIE;
+}
+
+TStatId UJerricanTestSubsystem::GetStatId() const
+{
+	RETURN_QUICK_DECLARE_CYCLE_STAT(UJerricanTestSubsystem, STATGROUP_Tickables);
+}
+
+void UJerricanTestSubsystem::Tick(float DeltaTime)
+{
+	if (!bActif || bFait)
+	{
+		return;
+	}
+
+	UWorld* Monde = GetWorld();
+	if (!Monde || !Monde->HasBegunPlay())
+	{
+		return;
+	}
+
+	// On attend que la voiture du joueur existe
+	APawn* Voiture = UGameplayStatics::GetPlayerPawn(Monde, 0);
+	if (!Voiture)
+	{
+		return;
+	}
+	bFait = true;
+
+	FVector Avant = Voiture->GetActorForwardVector();
+	Avant.Z = 0.f;
+	Avant = Avant.GetSafeNormal();
+	if (Avant.IsNearlyZero())
+	{
+		Avant = FVector::ForwardVector;
+	}
+
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(JerricanSol), false, Voiture);
+
+	for (int32 i = 0; i < Nombre; ++i)
+	{
+		FVector Position = Voiture->GetActorLocation() + Avant * (DistanceDepart + Ecart * i);
+
+		// Cherche le sol sous le point pour poser le jerrican a la bonne hauteur
+		FHitResult Sol;
+		const FVector Haut = Position + FVector(0.f, 0.f, 2000.f);
+		const FVector Bas = Position - FVector(0.f, 0.f, 5000.f);
+		if (Monde->LineTraceSingleByChannel(Sol, Haut, Bas, ECC_Visibility, Params))
+		{
+			Position = Sol.ImpactPoint;
+		}
+		Position.Z += Hauteur;
+
+		FActorSpawnParameters SpawnParams;
+		SpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+		Monde->SpawnActor<AJerrican>(AJerrican::StaticClass(), Position, FRotator::ZeroRotator, SpawnParams);
+	}
+}

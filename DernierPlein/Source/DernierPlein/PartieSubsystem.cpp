@@ -1,6 +1,6 @@
 #include "PartieSubsystem.h"
 
-#include "CarrosserieTwingo.h"
+#include "Carrosserie.h"
 #include "FuelSubsystem.h"
 #include "GenerateurMonde.h"
 #include "Jerrican.h"
@@ -23,25 +23,51 @@
 
 namespace
 {
-	/** Les voitures proposees au debut de la partie. */
+	/** Les voitures proposees au debut de la partie. Pour en ajouter une : une ligne de plus ici. */
 	struct FChoixVoiture
 	{
 		const TCHAR* Nom;
 		const TCHAR* Description;
-		const TCHAR* Classe;
-		bool bTwingo;
-		float Consommation; // 1 = normale
+		const TCHAR* Classe;        // voiture du template qui sert pour la physique
+		const TCHAR* Dossier;       // modele 3D a poser dessus (nullptr = voiture du template telle quelle)
+		const TCHAR* RouesForcees;  // morceaux a traiter comme des roues, separes par des virgules (si leur nom ne le dit pas)
+		float Consommation;         // 1 = normale
+		const TCHAR* Credit;        // auteur du modele (licences Creative Commons)
 	};
 
+	const TCHAR* const Sportive = TEXT("/Game/VehicleTemplate/Blueprints/SportsCar/BP_VehicleAdvSportsCar.BP_VehicleAdvSportsCar_C");
+	const TCHAR* const ToutTerrain = TEXT("/Game/VehicleTemplate/Blueprints/OffroadCar/BP_VehicleAdvOffroadCar.BP_VehicleAdvOffroadCar_C");
+
 	const FChoixVoiture Voitures[] = {
-		{ TEXT("La Twingo"), TEXT("Petite et economique\nConsomme 25 % de moins"),
-			TEXT("/Game/VehicleTemplate/Blueprints/SportsCar/BP_VehicleAdvSportsCar.BP_VehicleAdvSportsCar_C"), true, 0.75f },
-		{ TEXT("La sportive"), TEXT("Rapide mais gourmande\nConsomme 25 % de plus"),
-			TEXT("/Game/VehicleTemplate/Blueprints/SportsCar/BP_VehicleAdvSportsCar.BP_VehicleAdvSportsCar_C"), false, 1.25f },
-		{ TEXT("Le tout-terrain"), TEXT("Robuste, a l'aise hors route\nConsommation normale"),
-			TEXT("/Game/VehicleTemplate/Blueprints/OffroadCar/BP_VehicleAdvOffroadCar.BP_VehicleAdvOffroadCar_C"), false, 1.f },
+		{ TEXT("Twingo"), TEXT("Petite et economique\nConsomme 25 % de moins"), Sportive,
+			TEXT("/Game/Vehicles/Twingo"), TEXT("Object_2,Object_3"), 0.75f,
+			TEXT("\"Renault Twingo\" par GraveDiggerMonsterTruck (Sketchfab), CC BY") },
+		{ TEXT("Clio V6"), TEXT("Nerveuse et rapide\nConsomme 10 % de plus"), Sportive,
+			TEXT("/Game/Vehicles/ClioV6"), TEXT(""), 1.1f,
+			TEXT("\"2003 Renault Clio V6 Renault Sport\" par OUTPISTON (Sketchfab), CC BY-NC-SA") },
+		{ TEXT("Lada Niva"), TEXT("4x4 increvable\nParfaite hors de la route"), ToutTerrain,
+			TEXT("/Game/Vehicles/Lada"), TEXT(""), 0.95f,
+			TEXT("\"Lada Niva\" par Greg McKechnie (Sketchfab), CC BY") },
+		{ TEXT("La sportive"), TEXT("Rapide mais gourmande\nConsomme 25 % de plus"), Sportive,
+			nullptr, TEXT(""), 1.25f, nullptr },
+		{ TEXT("Le tout-terrain"), TEXT("Robuste\nConsommation normale"), ToutTerrain,
+			nullptr, TEXT(""), 1.f, nullptr },
 	};
 	constexpr int32 NbVoitures = UE_ARRAY_COUNT(Voitures);
+
+	FString Credits()
+	{
+		FString Texte = TEXT("Modeles 3D :");
+		for (const FChoixVoiture& V : Voitures)
+		{
+			if (V.Credit)
+			{
+				Texte += TEXT("\n");
+				Texte += V.Credit;
+			}
+		}
+		return Texte;
+	}
 }
 
 int32 UPartieSubsystem::DernierChoix = 0;
@@ -358,14 +384,16 @@ void UPartieSubsystem::AppliquerVoiture()
 	}
 	TeleporterVoiture(PointRespawn); // remet aussi les commandes en marche
 
-	// Habillage Twingo
-	if (Choix.bTwingo && Voiture->GetRootComponent() && !Voiture->FindComponentByClass<UCarrosserieTwingo>())
+	// Habillage avec le modele 3D choisi
+	if (Choix.Dossier && Voiture->GetRootComponent() && !Voiture->FindComponentByClass<UCarrosserie>())
 	{
-		UCarrosserieTwingo* Carrosserie = NewObject<UCarrosserieTwingo>(Voiture);
-		Carrosserie->SetupAttachment(Voiture->GetRootComponent());
-		Carrosserie->RegisterComponent();
-		Voiture->AddInstanceComponent(Carrosserie);
-		Carrosserie->Construire(); // sans attendre BeginPlay
+		TArray<FString> RouesForcees;
+		FString(Choix.RouesForcees).ParseIntoArray(RouesForcees, TEXT(","), true);
+		UCarrosserie* Habillage = NewObject<UCarrosserie>(Voiture);
+		Habillage->SetupAttachment(Voiture->GetRootComponent());
+		Habillage->RegisterComponent();
+		Voiture->AddInstanceComponent(Habillage);
+		Habillage->Construire(Choix.Dossier, RouesForcees);
 	}
 
 	if (UFuelSubsystem* Essence = Monde->GetSubsystem<UFuelSubsystem>())
@@ -387,10 +415,10 @@ void UPartieSubsystem::AfficherSelection()
 	{
 		Cartes->AddSlot()
 		.AutoWidth()
-		.Padding(14.f, 0.f)
+		.Padding(10.f, 0.f)
 		[
 			SNew(SBox)
-			.WidthOverride(300.f)
+			.WidthOverride(240.f)
 			.HeightOverride(170.f)
 			[
 				SNew(SBorder)
@@ -605,7 +633,8 @@ void UPartieSubsystem::AfficherEcranFin()
 				SNew(STextBlock)
 				.Font(FCoreStyle::GetDefaultFontStyle("Regular", 11))
 				.ColorAndOpacity(FLinearColor(0.6f, 0.6f, 0.6f))
-				.Text(FText::FromString(TEXT("Voiture : \"Renault Twingo\" par GraveDiggerMonsterTruck (Sketchfab), licence CC BY")))
+				.Justification(ETextJustify::Center)
+				.Text(FText::FromString(Credits()))
 			]
 		];
 

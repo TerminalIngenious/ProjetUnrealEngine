@@ -7,14 +7,17 @@
 #include "Components/DirectionalLightComponent.h"
 #include "Components/ExponentialHeightFogComponent.h"
 #include "Components/InstancedStaticMeshComponent.h"
+#include "Components/SkyAtmosphereComponent.h"
 #include "Components/SkyLightComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Components/TextRenderComponent.h"
+#include "Components/VolumetricCloudComponent.h"
 #include "Engine/ExponentialHeightFog.h"
 #include "Engine/PostProcessVolume.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/StaticMeshActor.h"
 #include "Engine/World.h"
+#include "HAL/IConsoleManager.h"
 #include "EngineUtils.h"
 #include "GameFramework/Pawn.h"
 #include "Kismet/GameplayStatics.h"
@@ -364,6 +367,7 @@ void AGenerateurMonde::BeginPlay()
 	Decorer();
 	PlacerPanneaux();
 	PlacerJeu();
+	RendreRealiste();
 	PreparerAmbiance();
 }
 
@@ -947,6 +951,159 @@ void AGenerateurMonde::PlacerJeu()
 		Ligne->bArrivee = true;
 		Ligne->Largeur = 3200.f;
 		Ligne->FinishSpawning(Position);
+	}
+}
+
+// =============================================================================================
+// Rendu realiste : soleil, ciel, nuages volumetriques, brume et reglages "camera"
+// (tout vient du moteur, rien a telecharger)
+// =============================================================================================
+
+void AGenerateurMonde::RendreRealiste()
+{
+	UWorld* Monde = GetWorld();
+
+	// Ombres classiques au lieu des ombres virtuelles : plus leger pour le PC,
+	// et plus de message jaune "Non-Nanite Marking Job Queue overflow" (le decor n'est pas en Nanite)
+	if (IConsoleVariable* OmbresVirtuelles = IConsoleManager::Get().FindConsoleVariable(TEXT("r.Shadow.Virtual.Enable")))
+	{
+		OmbresVirtuelles->Set(0, ECVF_SetByCode);
+	}
+
+	// L'ancienne sphere de ciel (image fixe) est cachee : le ciel est calcule par l'atmosphere
+	bool bAtmosphere = false;
+	for (TActorIterator<AActor> It(Monde); It; ++It)
+	{
+		if (It->FindComponentByClass<USkyAtmosphereComponent>())
+		{
+			bAtmosphere = true;
+			continue;
+		}
+		bool bSphereDeCiel = It->GetName().Contains(TEXT("SkySphere"));
+		TArray<UStaticMeshComponent*> Meshes;
+		It->GetComponents(Meshes);
+		for (const UStaticMeshComponent* Mesh : Meshes)
+		{
+			if (Mesh->GetStaticMesh() && Mesh->GetStaticMesh()->GetName().Contains(TEXT("SkySphere")))
+			{
+				bSphereDeCiel = true;
+			}
+		}
+		if (bSphereDeCiel)
+		{
+			It->SetActorHiddenInGame(true);
+		}
+	}
+	if (!bAtmosphere)
+	{
+		Monde->SpawnActor<ASkyAtmosphere>(FVector::ZeroVector, FRotator::ZeroRotator);
+	}
+
+	// Soleil : bas sur l'horizon (ombres longues, lumiere chaude de fin d'apres-midi)
+	bool bSoleil = false;
+	for (TObjectIterator<UDirectionalLightComponent> It; It; ++It)
+	{
+		UDirectionalLightComponent* Soleil = *It;
+		if (Soleil->GetWorld() != Monde)
+		{
+			continue;
+		}
+		if (bSoleil)
+		{
+			Soleil->SetVisibility(false); // un seul soleil
+			continue;
+		}
+		bSoleil = true;
+		Soleil->SetMobility(EComponentMobility::Movable);
+		Soleil->SetWorldRotation(FRotator(-32.f, 55.f, 0.f));
+		Soleil->SetIntensity(10.f);
+		Soleil->SetLightColor(FLinearColor(1.f, 0.93f, 0.84f));
+		Soleil->SetAtmosphereSunLight(true);
+		Soleil->SetLightSourceAngle(0.6f);
+		Soleil->SetDynamicShadowDistanceMovableLight(25000.f);
+		Soleil->SetDynamicShadowCascades(4);
+		Soleil->SetCascadeDistributionExponent(2.5f);
+		Soleil->SetEnableLightShaftBloom(true);
+		Soleil->bCastCloudShadows = true;
+		Soleil->MarkRenderStateDirty();
+	}
+
+	// Lumiere du ciel : recalculee en continu a partir de l'atmosphere et des nuages
+	for (TObjectIterator<USkyLightComponent> It; It; ++It)
+	{
+		USkyLightComponent* Ciel = *It;
+		if (Ciel->GetWorld() != Monde)
+		{
+			continue;
+		}
+		Ciel->SetMobility(EComponentMobility::Movable);
+		Ciel->SourceType = ESkyLightSourceType::SLS_CapturedScene;
+		Ciel->bRealTimeCapture = true;
+		Ciel->SetIntensity(1.f);
+		Ciel->MarkRenderStateDirty();
+		Ciel->RecaptureSky();
+	}
+
+	// Vrais nuages en volume (materiau fourni avec le moteur)
+	if (AVolumetricCloud* Nuages = Monde->SpawnActor<AVolumetricCloud>(FVector::ZeroVector, FRotator::ZeroRotator))
+	{
+		if (UVolumetricCloudComponent* Composant = Nuages->FindComponentByClass<UVolumetricCloudComponent>())
+		{
+			if (UMaterialInterface* MateriauNuages = LoadObject<UMaterialInterface>(nullptr,
+				TEXT("/Engine/EngineSky/VolumetricClouds/m_SimpleVolumetricCloud_Inst.m_SimpleVolumetricCloud_Inst")))
+			{
+				Composant->SetMaterial(MateriauNuages);
+			}
+		}
+	}
+
+	// Brume legere qui donne de la profondeur au loin
+	for (TObjectIterator<UExponentialHeightFogComponent> It; It; ++It)
+	{
+		UExponentialHeightFogComponent* Brume = *It;
+		if (Brume->GetWorld() != Monde)
+		{
+			continue;
+		}
+		Brume->SetFogDensity(0.012f);
+		Brume->SetFogHeightFalloff(0.08f);
+		Brume->SetStartDistance(3000.f);
+		Brume->SetFogMaxOpacity(0.85f);
+	}
+
+	// Reglages "camera" sur toute la map
+	if (APostProcessVolume* Rendu = Monde->SpawnActor<APostProcessVolume>(FVector::ZeroVector, FRotator::ZeroRotator))
+	{
+		Rendu->bUnbound = true;
+		Rendu->Priority = 500.f; // sous le volume de la nuit, qui ne touche qu'a l'exposition
+		FPostProcessSettings& R = Rendu->Settings;
+
+		R.bOverride_DynamicGlobalIlluminationMethod = true;
+		R.DynamicGlobalIlluminationMethod = EDynamicGlobalIlluminationMethod::Lumen;
+		R.bOverride_ReflectionMethod = true;
+		R.ReflectionMethod = EReflectionMethod::Lumen;
+
+		R.bOverride_BloomIntensity = true;
+		R.BloomIntensity = 0.5f;
+		R.bOverride_LensFlareIntensity = true;
+		R.LensFlareIntensity = 0.25f;
+		R.bOverride_VignetteIntensity = true;
+		R.VignetteIntensity = 0.35f;
+
+		R.bOverride_ColorSaturation = true;
+		R.ColorSaturation = FVector4(1.08, 1.08, 1.08, 1.0);
+		R.bOverride_ColorContrast = true;
+		R.ColorContrast = FVector4(1.06, 1.06, 1.06, 1.0);
+		R.bOverride_WhiteTemp = true;
+		R.WhiteTemp = 6200.f; // tres legerement chaud
+
+		R.bOverride_AmbientOcclusionIntensity = true;
+		R.AmbientOcclusionIntensity = 0.6f;
+
+		R.bOverride_MotionBlurAmount = true;
+		R.MotionBlurAmount = 0.35f; // sensation de vitesse
+		R.bOverride_MotionBlurMax = true;
+		R.MotionBlurMax = 3.f;
 	}
 }
 

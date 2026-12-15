@@ -105,6 +105,7 @@ private:
 	void PlacerPanneaux();
 	void PlacerJeu();
 	void CacherSolParDefaut();
+	void RendreRealiste();
 	void PreparerAmbiance();
 	void MettreAJourAmbiance(float DeltaSeconds, bool bNuit);
 	void AjouterTriangle(TArray<int32>& Triangles, const TArray<FVector>& Points, int32 A, int32 B, int32 C) const;

@@ -1,5 +1,6 @@
 #include "Jerrican.h"
 
+#include "FuelSubsystem.h"
 #include "Components/SphereComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/Engine.h"
@@ -89,9 +90,19 @@ void AJerrican::Ramasser(AActor* Ramasseur)
 	}
 	bRamasse = true;
 
+	// Remplit la jauge d'essence
+	if (UWorld* Monde = GetWorld())
+	{
+		if (UFuelSubsystem* Essence = Monde->GetSubsystem<UFuelSubsystem>())
+		{
+			Essence->AjouterEssence(QuantiteEssence);
+		}
+	}
+
 	if (GEngine)
 	{
-		GEngine->AddOnScreenDebugMessage(-1, 3.f, FColor::Green, TEXT("Jerrican recupere !"));
+		GEngine->AddOnScreenDebugMessage(-1, 3.f, FColor::Green,
+			FString::Printf(TEXT("Jerrican recupere ! +%d %% d'essence"), FMath::RoundToInt(QuantiteEssence)));
 	}
 
 	OnRamasse(Ramasseur);

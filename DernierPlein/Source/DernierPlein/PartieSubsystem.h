@@ -1,0 +1,85 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Subsystems/WorldSubsystem.h"
+#include "PartieSubsystem.generated.h"
+
+class SWidget;
+class UGameViewportClient;
+
+/**
+ * Deroulement de la partie :
+ * - point de respawn (debut de la zone en cours), utilise apres une panne ;
+ * - zone en cours, temps, nombre de pannes, jerricans ramasses ;
+ * - affichage en bas a gauche + bandeau au centre quand on change de zone ;
+ * - ecran d'arrivee avec le bilan, Entree pour rejouer.
+ */
+UCLASS()
+class DERNIERPLEIN_API UPartieSubsystem : public UTickableWorldSubsystem
+{
+	GENERATED_BODY()
+
+public:
+	virtual void OnWorldBeginPlay(UWorld& InWorld) override;
+	virtual void Deinitialize() override;
+	virtual void Tick(float DeltaTime) override;
+	virtual TStatId GetStatId() const override;
+
+	/** Appele par une FinDeZone : nouvelle zone et nouveau point de respawn. */
+	void ZoneAtteinte(const FString& NomZone, const FTransform& NouveauRespawn);
+
+	/** Appele par la ligne d'arrivee. */
+	void Arrivee();
+
+	/** Apres une panne : replace la voiture au debut de la zone avec un peu d'essence. */
+	void Respawn();
+
+	void JerricanRamasse() { ++NbJerricans; }
+
+	UFUNCTION(BlueprintPure, Category = "Partie")
+	bool EstTerminee() const { return bTerminee; }
+
+	UFUNCTION(BlueprintPure, Category = "Partie")
+	int32 GetNbPannes() const { return NbPannes; }
+
+	UFUNCTION(BlueprintPure, Category = "Partie")
+	int32 GetNbJerricans() const { return NbJerricans; }
+
+	UFUNCTION(BlueprintPure, Category = "Partie")
+	FString GetZoneActuelle() const { return ZoneActuelle; }
+
+	/** Temps de course en secondes. */
+	UFUNCTION(BlueprintPure, Category = "Partie")
+	float GetTemps() const;
+
+protected:
+	virtual bool DoesSupportWorldType(const EWorldType::Type WorldType) const override;
+
+private:
+	void CreerInterface(UWorld& InWorld);
+	void AfficherEcranFin();
+	void Banniere(const FString& Texte);
+	FString TempsTexte() const;
+
+	/** Essence donnee apres une panne, en %. */
+	static constexpr float EssenceRespawn = 50.f;
+	/** Duree d'affichage du bandeau central, en secondes. */
+	static constexpr float DureeBanniere = 3.f;
+
+	bool bDemarre = false;
+	bool bTerminee = false;
+	float TempsDepart = 0.f;
+	float TempsFin = 0.f;
+	int32 NbPannes = 0;
+	int32 NbJerricans = 0;
+	int32 NbJerricansTotal = 0;
+	FString ZoneActuelle = TEXT("Zone 1 : Le parc en ville");
+	FTransform PointRespawn;
+
+	FString TexteBanniere;
+	float BanniereRestante = 0.f;
+
+	TSharedPtr<SWidget> Interface;
+	TSharedPtr<SWidget> EcranFin;
+	TWeakObjectPtr<UGameViewportClient> Viewport;
+};

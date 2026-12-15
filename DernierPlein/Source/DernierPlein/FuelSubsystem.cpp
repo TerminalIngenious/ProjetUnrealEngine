@@ -1,5 +1,6 @@
 #include "FuelSubsystem.h"
 
+#include "PartieSubsystem.h"
 #include "ChaosVehicleMovementComponent.h"
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
@@ -57,6 +58,13 @@ void UFuelSubsystem::Tick(float DeltaTime)
 		return;
 	}
 
+	// Partie terminee : on ne consomme plus
+	const UPartieSubsystem* Partie = Monde->GetSubsystem<UPartieSubsystem>();
+	if (Partie && Partie->EstTerminee())
+	{
+		return;
+	}
+
 	APawn* Voiture = UGameplayStatics::GetPlayerPawn(Monde, 0);
 	if (!Voiture)
 	{
@@ -89,7 +97,7 @@ void UFuelSubsystem::Panne()
 
 	if (GEngine)
 	{
-		GEngine->AddOnScreenDebugMessage(-1, DelaiRedemarrage, FColor::Red, TEXT("Panne seche ! On recommence..."));
+		GEngine->AddOnScreenDebugMessage(-1, DelaiRedemarrage, FColor::Red, TEXT("Panne seche ! Retour au debut de la zone..."));
 	}
 
 	UWorld* Monde = GetWorld();
@@ -124,9 +132,23 @@ void UFuelSubsystem::BloquerVoiture()
 
 void UFuelSubsystem::Redemarrer()
 {
-	// Recharge la map en cours : tout repart de zero (essence, jerricans, voiture)
+	// Repart au debut de la zone en cours (gere par la partie)
+	if (UPartieSubsystem* Partie = GetWorld()->GetSubsystem<UPartieSubsystem>())
+	{
+		Partie->Respawn();
+		return;
+	}
+
+	// Secours : recharge la map en cours
 	const FString NomMap = UGameplayStatics::GetCurrentLevelName(this, true);
 	UGameplayStatics::OpenLevel(this, FName(*NomMap));
+}
+
+void UFuelSubsystem::Reprendre(float Niveau)
+{
+	GetWorld()->GetTimerManager().ClearTimer(TimerRedemarrage);
+	Essence = FMath::Clamp(Niveau, 0.f, EssenceMax);
+	bPanne = false;
 }
 
 void UFuelSubsystem::CreerJauge(UWorld& InWorld)

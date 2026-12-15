@@ -2,6 +2,7 @@
 
 #include "Jerrican.h"
 #include "StationService.h"
+#include "FinDeZone.h"
 #include "Engine/World.h"
 #include "GameFramework/Pawn.h"
 #include "Kismet/GameplayStatics.h"
@@ -74,6 +75,24 @@ void UJerricanTestSubsystem::Tick(float DeltaTime)
 
 	// Une station-service entre le 1er et le 2e jerrican, orientee comme la voiture (pompe sur le cote)
 	const FVector PositionStation = PointAuSol(DistanceStation) + FVector(0.f, 0.f, 3.f);
-	Monde->SpawnActor<AStationService>(AStationService::StaticClass(), PositionStation,
-		FRotator(0.f, Avant.Rotation().Yaw, 0.f), SpawnParams);
+	const FRotator Orientation(0.f, Avant.Rotation().Yaw, 0.f);
+	Monde->SpawnActor<AStationService>(AStationService::StaticClass(), PositionStation, Orientation, SpawnParams);
+
+	// Un portique de fin de zone entre le 2e et le 3e jerrican
+	const FTransform TransformZone(Orientation, PointAuSol(DistanceFinZone));
+	if (AFinDeZone* Zone = Monde->SpawnActorDeferred<AFinDeZone>(AFinDeZone::StaticClass(), TransformZone, nullptr, nullptr,
+		ESpawnActorCollisionHandlingMethod::AlwaysSpawn))
+	{
+		Zone->NomZoneSuivante = TEXT("Zone 2 : Le lac et les collines");
+		Zone->FinishSpawning(TransformZone);
+	}
+
+	// La ligne d'arrivee juste derriere le depart : on la passe en finissant le tour du circuit
+	const FTransform TransformArrivee(Orientation, PointAuSol(DistanceArrivee));
+	if (AFinDeZone* Ligne = Monde->SpawnActorDeferred<AFinDeZone>(AFinDeZone::StaticClass(), TransformArrivee, nullptr, nullptr,
+		ESpawnActorCollisionHandlingMethod::AlwaysSpawn))
+	{
+		Ligne->bArrivee = true;
+		Ligne->FinishSpawning(TransformArrivee);
+	}
 }

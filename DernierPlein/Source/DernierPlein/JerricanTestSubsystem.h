@@ -5,7 +5,7 @@
 #include "JerricanTestSubsystem.generated.h"
 
 /**
- * TEST : pose automatiquement quelques jerricans et une station-service devant la voiture au lancement de la partie,
+ * TEST : pose automatiquement des jerricans, une station-service, un portique de zone et la ligne d'arrivee au lancement de la partie,
  * pour ne pas avoir a les placer a la main dans la map.
  * A desactiver (bActif = false) quand les jerricans seront places dans les vraies maps.
  */
@@ -37,6 +37,12 @@ private:
 
 	/** Distance de la station-service devant la voiture (en cm), entre le 1er et le 2e jerrican. */
 	static constexpr float DistanceStation = 2500.f;
+
+	/** Portique de fin de zone devant la voiture (en cm), entre le 2e et le 3e jerrican. */
+	static constexpr float DistanceFinZone = 4500.f;
+
+	/** Ligne d'arrivee derriere la voiture (en cm, negatif) : on la passe a la fin du tour. */
+	static constexpr float DistanceArrivee = -3000.f;
 
 	bool bFait = false;
 };

@@ -1,6 +1,7 @@
 #include "Jerrican.h"
 
 #include "FuelSubsystem.h"
+#include "PartieSubsystem.h"
 #include "Components/SphereComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/Engine.h"
@@ -96,6 +97,10 @@ void AJerrican::Ramasser(AActor* Ramasseur)
 		if (UFuelSubsystem* Essence = Monde->GetSubsystem<UFuelSubsystem>())
 		{
 			Essence->AjouterEssence(QuantiteEssence);
+		}
+		if (UPartieSubsystem* Partie = Monde->GetSubsystem<UPartieSubsystem>())
+		{
+			Partie->JerricanRamasse();
 		}
 	}
 

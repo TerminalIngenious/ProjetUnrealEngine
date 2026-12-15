@@ -314,7 +314,7 @@ void UPartieSubsystem::AppliquerVoiture()
 		return;
 	}
 
-	auto Info = [](const FString& Texte, const FColor& Couleur)
+	auto Message = [](const FString& Texte, const FColor& Couleur)
 	{
 		if (GEngine)
 		{
@@ -327,7 +327,7 @@ void UPartieSubsystem::AppliquerVoiture()
 	UClass* Classe = LoadClass<APawn>(nullptr, Choix.Classe);
 	if (!Classe)
 	{
-		Info(FString::Printf(TEXT("modele introuvable : %s"), Choix.Classe), FColor::Red);
+		Message(FString::Printf(TEXT("modele introuvable : %s"), Choix.Classe), FColor::Red);
 	}
 	else if (Ancienne && !Ancienne->IsA(Classe))
 	{
@@ -339,16 +339,16 @@ void UPartieSubsystem::AppliquerVoiture()
 		if (APawn* Nouvelle = Monde->SpawnActor<APawn>(Classe, PointRespawn, Parametres))
 		{
 			PC->Possess(Nouvelle);
-			Info(FString::Printf(TEXT("%s remplacee par %s"), *NomAncienne, *Classe->GetName()), FColor::Green);
+			Message(FString::Printf(TEXT("%s remplacee par %s"), *NomAncienne, *Classe->GetName()), FColor::Green);
 		}
 		else
 		{
-			Info(TEXT("impossible de creer la nouvelle voiture"), FColor::Red);
+			Message(TEXT("impossible de creer la nouvelle voiture"), FColor::Red);
 		}
 	}
 	else
 	{
-		Info(FString::Printf(TEXT("%s (deja la bonne voiture)"), Ancienne ? *Ancienne->GetClass()->GetName() : TEXT("aucune")), FColor::Green);
+		Message(FString::Printf(TEXT("%s (deja la bonne voiture)"), Ancienne ? *Ancienne->GetClass()->GetName() : TEXT("aucune")), FColor::Green);
 	}
 
 	APawn* Voiture = PC->GetPawn();

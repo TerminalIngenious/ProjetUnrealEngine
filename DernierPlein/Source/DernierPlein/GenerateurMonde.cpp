@@ -229,8 +229,9 @@ void AGenerateurMonde::CacherSolParDefaut()
 void AGenerateurMonde::AjouterTriangle(TArray<int32>& Triangles, const TArray<FVector>& Points, int32 A, int32 B, int32 C) const
 {
 	// On oriente chaque triangle pour qu'il soit visible d'en haut
+	// (convention du moteur : face visible quand ce produit vectoriel pointe vers le bas)
 	const FVector Normale = FVector::CrossProduct(Points[B] - Points[A], Points[C] - Points[A]);
-	const bool bInverser = (Normale.Z < 0.f) != bInverserFaces;
+	const bool bInverser = (Normale.Z > 0.f) != bInverserFaces;
 	Triangles.Add(A);
 	Triangles.Add(bInverser ? C : B);
 	Triangles.Add(bInverser ? B : C);

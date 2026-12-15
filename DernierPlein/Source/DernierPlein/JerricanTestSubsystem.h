@@ -35,8 +35,8 @@ private:
 	/** Hauteur au-dessus du sol (en cm). */
 	static constexpr float Hauteur = 80.f;
 
-	/** Distance de la station-service devant la voiture (en cm), apres le dernier jerrican. */
-	static constexpr float DistanceStation = 12500.f;
+	/** Distance de la station-service devant la voiture (en cm), entre le 1er et le 2e jerrican. */
+	static constexpr float DistanceStation = 2500.f;
 
 	bool bFait = false;
 };

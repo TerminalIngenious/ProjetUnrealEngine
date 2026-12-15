@@ -72,7 +72,7 @@ void UJerricanTestSubsystem::Tick(float DeltaTime)
 		Monde->SpawnActor<AJerrican>(AJerrican::StaticClass(), Position, FRotator::ZeroRotator, SpawnParams);
 	}
 
-	// Une station-service apres les jerricans, orientee comme la voiture (pompe sur le cote)
+	// Une station-service entre le 1er et le 2e jerrican, orientee comme la voiture (pompe sur le cote)
 	const FVector PositionStation = PointAuSol(DistanceStation) + FVector(0.f, 0.f, 3.f);
 	Monde->SpawnActor<AStationService>(AStationService::StaticClass(), PositionStation,
 		FRotator(0.f, Avant.Rotation().Yaw, 0.f), SpawnParams);

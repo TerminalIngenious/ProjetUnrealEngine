@@ -1,6 +1,7 @@
 #include "PartieSubsystem.h"
 
 #include "FuelSubsystem.h"
+#include "GenerateurMonde.h"
 #include "Jerrican.h"
 #include "ChaosVehicleMovementComponent.h"
 #include "Components/PrimitiveComponent.h"
@@ -31,6 +32,20 @@ void UPartieSubsystem::OnWorldBeginPlay(UWorld& InWorld)
 {
 	Super::OnWorldBeginPlay(InWorld);
 	CreerInterface(InWorld);
+
+	// Sur la map DernierPlein_Route, le monde est genere automatiquement
+	if (UGameplayStatics::GetCurrentLevelName(&InWorld, true) == TEXT("DernierPlein_Route"))
+	{
+		bool bDejaPresent = false;
+		for (TActorIterator<AGenerateurMonde> It(&InWorld); It; ++It)
+		{
+			bDejaPresent = true;
+		}
+		if (!bDejaPresent)
+		{
+			InWorld.SpawnActor<AGenerateurMonde>(AGenerateurMonde::StaticClass(), FVector::ZeroVector, FRotator::ZeroRotator);
+		}
+	}
 }
 
 void UPartieSubsystem::Deinitialize()
@@ -124,12 +139,24 @@ void UPartieSubsystem::Respawn()
 	UWorld* Monde = GetWorld();
 	++NbPannes;
 
-	APlayerController* PC = UGameplayStatics::GetPlayerController(Monde, 0);
+	TeleporterVoiture(PointRespawn);
+
+	if (UFuelSubsystem* Essence = Monde->GetSubsystem<UFuelSubsystem>())
+	{
+		Essence->Reprendre(EssenceRespawn);
+	}
+
+	Banniere(FString::Printf(TEXT("Panne ! Retour au debut : %s"), *ZoneActuelle));
+}
+
+void UPartieSubsystem::TeleporterVoiture(const FTransform& Destination)
+{
+	APlayerController* PC = UGameplayStatics::GetPlayerController(GetWorld(), 0);
 	APawn* Voiture = PC ? PC->GetPawn() : nullptr;
 	if (Voiture)
 	{
 		// Teleporte la voiture et coupe tout son elan
-		Voiture->SetActorLocationAndRotation(PointRespawn.GetLocation(), PointRespawn.GetRotation(), false, nullptr,
+		Voiture->SetActorLocationAndRotation(Destination.GetLocation(), Destination.GetRotation(), false, nullptr,
 			ETeleportType::TeleportPhysics);
 		if (UPrimitiveComponent* Corps = Cast<UPrimitiveComponent>(Voiture->GetRootComponent()))
 		{
@@ -148,13 +175,18 @@ void UPartieSubsystem::Respawn()
 	{
 		PC->EnableInput(PC);
 	}
+}
 
-	if (UFuelSubsystem* Essence = Monde->GetSubsystem<UFuelSubsystem>())
+void UPartieSubsystem::DefinirDepart(const FString& NomZone, const FTransform& Depart)
+{
+	ZoneActuelle = NomZone;
+	PointRespawn = Depart;
+	TeleporterVoiture(Depart);
+	if (bDemarre)
 	{
-		Essence->Reprendre(EssenceRespawn);
+		TempsDepart = GetWorld()->GetTimeSeconds();
 	}
-
-	Banniere(FString::Printf(TEXT("Panne ! Retour au debut : %s"), *ZoneActuelle));
+	Banniere(NomZone);
 }
 
 void UPartieSubsystem::Arrivee()

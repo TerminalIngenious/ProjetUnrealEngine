@@ -34,6 +34,9 @@ public:
 	/** Apres une panne : replace la voiture au debut de la zone avec un peu d'essence. */
 	void Respawn();
 
+	/** Fixe la position de depart (et premier point de respawn) et y place la voiture. Utilise par le generateur de monde. */
+	void DefinirDepart(const FString& NomZone, const FTransform& Depart);
+
 	void JerricanRamasse() { ++NbJerricans; }
 
 	UFUNCTION(BlueprintPure, Category = "Partie")
@@ -59,6 +62,7 @@ private:
 	void CreerInterface(UWorld& InWorld);
 	void AfficherEcranFin();
 	void Banniere(const FString& Texte);
+	void TeleporterVoiture(const FTransform& Destination);
 	FString TempsTexte() const;
 
 	/** Essence donnee apres une panne, en %. */

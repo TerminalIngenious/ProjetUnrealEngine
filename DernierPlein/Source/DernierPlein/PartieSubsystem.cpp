@@ -1,5 +1,6 @@
 #include "PartieSubsystem.h"
 
+#include "CarrosserieTwingo.h"
 #include "FuelSubsystem.h"
 #include "GenerateurMonde.h"
 #include "Jerrican.h"
@@ -91,6 +92,18 @@ void UPartieSubsystem::Tick(float DeltaTime)
 	}
 
 	BanniereRestante = FMath::Max(0.f, BanniereRestante - DeltaTime);
+
+	// Habille la voiture du joueur en Twingo (une seule fois par voiture)
+	if (UCarrosserieTwingo::bActive)
+	{
+		APawn* VoitureJoueur = UGameplayStatics::GetPlayerPawn(Monde, 0);
+		if (VoitureJoueur && VoitureJoueur->GetRootComponent() && !VoitureJoueur->FindComponentByClass<UCarrosserieTwingo>())
+		{
+			UCarrosserieTwingo* Carrosserie = NewObject<UCarrosserieTwingo>(VoitureJoueur);
+			Carrosserie->SetupAttachment(VoitureJoueur->GetRootComponent());
+			Carrosserie->RegisterComponent();
+		}
+	}
 
 	// Debut de partie : la position de depart de la voiture sert de premier point de respawn
 	if (!bDemarre)
@@ -341,6 +354,16 @@ void UPartieSubsystem::AfficherEcranFin()
 				.Font(FCoreStyle::GetDefaultFontStyle("Italic", 18))
 				.ColorAndOpacity(FLinearColor(0.8f, 0.8f, 0.8f))
 				.Text(FText::FromString(TEXT("Appuie sur Entree pour rejouer")))
+			]
+			+ SVerticalBox::Slot()
+			.AutoHeight()
+			.HAlign(HAlign_Center)
+			.Padding(0.f, 40.f, 0.f, 0.f)
+			[
+				SNew(STextBlock)
+				.Font(FCoreStyle::GetDefaultFontStyle("Regular", 11))
+				.ColorAndOpacity(FLinearColor(0.6f, 0.6f, 0.6f))
+				.Text(FText::FromString(TEXT("Voiture : \"Renault Twingo\" par GraveDiggerMonsterTruck (Sketchfab), licence CC BY")))
 			]
 		];
 

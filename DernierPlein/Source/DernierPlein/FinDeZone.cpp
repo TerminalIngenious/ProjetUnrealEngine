@@ -1,13 +1,19 @@
 #include "FinDeZone.h"
 
 #include "PartieSubsystem.h"
+#include "Components/DirectionalLightComponent.h"
+#include "Components/ExponentialHeightFogComponent.h"
+#include "Components/SkyLightComponent.h"
 #include "Components/StaticMeshComponent.h"
+#include "Engine/ExponentialHeightFog.h"
+#include "Engine/PostProcessVolume.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
 #include "GameFramework/Pawn.h"
 #include "Kismet/GameplayStatics.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "UObject/ConstructorHelpers.h"
+#include "UObject/UObjectIterator.h"
 
 AFinDeZone::AFinDeZone()
 {
@@ -75,6 +81,8 @@ void AFinDeZone::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
 
+	MettreAJourNuit(DeltaSeconds);
+
 	if (bPasse)
 	{
 		return;
@@ -112,5 +120,100 @@ void AFinDeZone::Tick(float DeltaSeconds)
 		// Respawn juste apres le portique, un peu au-dessus du sol, dans le sens de la course
 		const FVector PositionRespawn = GetActorLocation() + GetActorForwardVector() * 800.f + FVector(0.f, 0.f, 100.f);
 		Partie->ZoneAtteinte(NomZoneSuivante, FTransform(FRotator(0.f, GetActorRotation().Yaw, 0.f), PositionRespawn));
+	}
+
+	if (bPasserEnNuit)
+	{
+		CommencerNuit();
+	}
+}
+
+void AFinDeZone::CommencerNuit()
+{
+	UWorld* Monde = GetWorld();
+
+	// On retient la lumiere de jour de chaque soleil, ciel et brouillard de la map
+	for (TObjectIterator<UDirectionalLightComponent> It; It; ++It)
+	{
+		if (It->GetWorld() == Monde)
+		{
+			Soleils.Emplace(*It, It->Intensity);
+		}
+	}
+	for (TObjectIterator<USkyLightComponent> It; It; ++It)
+	{
+		if (It->GetWorld() == Monde)
+		{
+			Ciels.Emplace(*It, It->Intensity);
+		}
+	}
+	for (TObjectIterator<UExponentialHeightFogComponent> It; It; ++It)
+	{
+		if (It->GetWorld() == Monde)
+		{
+			Brouillards.Emplace(*It, It->FogDensity);
+		}
+	}
+
+	// Pas de brouillard dans la map : on en ajoute un
+	if (Brouillards.Num() == 0)
+	{
+		if (AExponentialHeightFog* Brouillard = Monde->SpawnActor<AExponentialHeightFog>(GetActorLocation(), FRotator::ZeroRotator))
+		{
+			if (UExponentialHeightFogComponent* Composant = Brouillard->FindComponentByClass<UExponentialHeightFogComponent>())
+			{
+				Composant->SetFogDensity(0.f);
+				Brouillards.Emplace(Composant, 0.f);
+			}
+		}
+	}
+
+	// Volume de post-process sur toute la map pour assombrir l'image
+	if (APostProcessVolume* Volume = Monde->SpawnActor<APostProcessVolume>(GetActorLocation(), FRotator::ZeroRotator))
+	{
+		Volume->bUnbound = true;
+		Volume->Priority = 1000.f;
+		Volume->Settings.bOverride_AutoExposureBias = true;
+		Volume->Settings.AutoExposureBias = 0.f;
+		Exposition = Volume;
+	}
+
+	TempsNuit = 0.f;
+}
+
+void AFinDeZone::MettreAJourNuit(float DeltaSeconds)
+{
+	if (TempsNuit < 0.f || TempsNuit >= DureeTransition)
+	{
+		return;
+	}
+
+	TempsNuit = FMath::Min(TempsNuit + DeltaSeconds, DureeTransition);
+	const float Alpha = FMath::SmoothStep(0.f, 1.f, TempsNuit / DureeTransition);
+
+	for (const auto& Soleil : Soleils)
+	{
+		if (Soleil.Key.IsValid())
+		{
+			Soleil.Key->SetIntensity(Soleil.Value * FMath::Lerp(1.f, LumiereSoleil, Alpha));
+		}
+	}
+	for (const auto& Ciel : Ciels)
+	{
+		if (Ciel.Key.IsValid())
+		{
+			Ciel.Key->SetIntensity(Ciel.Value * FMath::Lerp(1.f, LumiereCiel, Alpha));
+		}
+	}
+	for (const auto& Brouillard : Brouillards)
+	{
+		if (Brouillard.Key.IsValid())
+		{
+			Brouillard.Key->SetFogDensity(FMath::Lerp(Brouillard.Value, DensiteBrouillard, Alpha));
+		}
+	}
+	if (Exposition.IsValid())
+	{
+		Exposition->Settings.AutoExposureBias = FMath::Lerp(0.f, ExpositionNuit, Alpha);
 	}
 }

@@ -31,6 +31,14 @@ void UJerricanTestSubsystem::Tick(float DeltaTime)
 		return;
 	}
 
+	// Seulement sur les maps de test du template, jamais sur nos vraies maps
+	const FString NomMap = UGameplayStatics::GetCurrentLevelName(Monde, true);
+	if (NomMap != TEXT("Lvl_VehicleBasic") && NomMap != TEXT("VehicleBasic") && NomMap != TEXT("Lvl_Timetrial"))
+	{
+		bFait = true;
+		return;
+	}
+
 	// On attend que la voiture du joueur existe
 	APawn* Voiture = UGameplayStatics::GetPlayerPawn(Monde, 0);
 	if (!Voiture)
@@ -83,7 +91,9 @@ void UJerricanTestSubsystem::Tick(float DeltaTime)
 	if (AFinDeZone* Zone = Monde->SpawnActorDeferred<AFinDeZone>(AFinDeZone::StaticClass(), TransformZone, nullptr, nullptr,
 		ESpawnActorCollisionHandlingMethod::AlwaysSpawn))
 	{
-		Zone->NomZoneSuivante = TEXT("Zone 2 : Le lac et les collines");
+		// TEST : ce portique fait aussi tomber la nuit, pour essayer l'ambiance de la zone 3
+		Zone->NomZoneSuivante = TEXT("Zone 3 : La foret de nuit");
+		Zone->bPasserEnNuit = true;
 		Zone->FinishSpawning(TransformZone);
 	}
 

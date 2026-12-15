@@ -2,6 +2,7 @@
 
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
+#include "Engine/SkeletalMesh.h"
 #include "Engine/Engine.h"
 #include "Engine/StaticMesh.h"
 #include "GameFramework/Actor.h"
@@ -62,8 +63,13 @@ void UCarrosserieTwingo::Construire()
 	{
 		BoiteTwingo += Mesh->GetBoundingBox();
 	}
-	// Taille de la voiture d'origine, dans son propre repere
-	const FBox BoiteVoiture = Corps->CalcBounds(FTransform::Identity).GetBox();
+	// Taille de la voiture d'origine, dans son propre repere (celle du modele 3D)
+	FBox BoiteVoiture = Corps->GetSkeletalMeshAsset() ? Corps->GetSkeletalMeshAsset()->GetBounds().GetBox() : FBox(ForceInit);
+	if (!BoiteVoiture.IsValid || BoiteVoiture.GetSize().X < 50.0)
+	{
+		// Secours : une voiture de 4,5 m de long, 1,9 m de large, posee sur l'origine
+		BoiteVoiture = FBox(FVector(-225.0, -95.0, 0.0), FVector(225.0, 95.0, 140.0));
+	}
 	if (!BoiteTwingo.IsValid || !BoiteVoiture.IsValid)
 	{
 		Info(TEXT("impossible de mesurer les voitures"), FColor::Red);
@@ -93,9 +99,20 @@ void UCarrosserieTwingo::Construire()
 		Piece->RegisterComponent();
 	}
 
-	// La voiture d'origine devient invisible (elle sert toujours pour la physique)
-	Corps->SetVisibility(false, false);
+	// Tout ce qui s'affiche de la voiture d'origine devient invisible (elle sert toujours pour la physique)
+	TArray<UPrimitiveComponent*> Composants;
+	GetOwner()->GetComponents<UPrimitiveComponent>(Composants);
+	for (UPrimitiveComponent* Composant : Composants)
+	{
+		if (Composant && !Composant->IsAttachedTo(this))
+		{
+			Composant->SetVisibility(false, false);
+			Composant->SetHiddenInGame(true, false);
+		}
+	}
 
-	Info(FString::Printf(TEXT("%d morceaux poses, echelle %.2f%s"), Morceaux.Num(), Echelle, bTourner ? TEXT(", tournee de 90 degres") : TEXT("")),
-		FColor::Green);
+	Info(FString::Printf(TEXT("%d morceaux poses, echelle %.4f%s (Twingo %.0f x %.0f x %.0f, voiture %.0f x %.0f x %.0f)"),
+		Morceaux.Num(), Echelle, bTourner ? TEXT(", tournee de 90 degres") : TEXT(""),
+		TailleTwingo.X, TailleTwingo.Y, TailleTwingo.Z,
+		BoiteVoiture.GetSize().X, BoiteVoiture.GetSize().Y, BoiteVoiture.GetSize().Z), FColor::Green);
 }

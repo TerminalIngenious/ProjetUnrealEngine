@@ -2,6 +2,7 @@
 
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
+#include "Engine/Engine.h"
 #include "Engine/StaticMesh.h"
 #include "GameFramework/Actor.h"
 
@@ -11,11 +12,24 @@ void UCarrosserieTwingo::BeginPlay()
 	Construire();
 }
 
+namespace
+{
+	// Message de diagnostic a l'ecran (10 s)
+	void Info(const FString& Texte, const FColor& Couleur = FColor::Cyan)
+	{
+		if (GEngine)
+		{
+			GEngine->AddOnScreenDebugMessage(-1, 10.f, Couleur, TEXT("Twingo : ") + Texte);
+		}
+	}
+}
+
 void UCarrosserieTwingo::Construire()
 {
 	USkeletalMeshComponent* Corps = GetOwner() ? Cast<USkeletalMeshComponent>(GetOwner()->GetRootComponent()) : nullptr;
 	if (!Corps)
 	{
+		Info(TEXT("la voiture n'a pas de modele squelettique a la racine"), FColor::Red);
 		return;
 	}
 
@@ -31,7 +45,8 @@ void UCarrosserieTwingo::Construire()
 	}
 	if (Morceaux.Num() == 0)
 	{
-		return; // modele absent : on garde la voiture d'origine
+		Info(TEXT("modele introuvable dans Content/Vehicles/Twingo/renault_twingo/StaticMeshes"), FColor::Red);
+		return; // on garde la voiture d'origine
 	}
 
 	// Taille de la Twingo (tous les morceaux ensemble)
@@ -44,6 +59,7 @@ void UCarrosserieTwingo::Construire()
 	const FBox BoiteVoiture = Corps->CalcBounds(FTransform::Identity).GetBox();
 	if (!BoiteTwingo.IsValid || !BoiteVoiture.IsValid)
 	{
+		Info(TEXT("impossible de mesurer les voitures"), FColor::Red);
 		return;
 	}
 
@@ -72,4 +88,7 @@ void UCarrosserieTwingo::Construire()
 
 	// La voiture d'origine devient invisible (elle sert toujours pour la physique)
 	Corps->SetVisibility(false, false);
+
+	Info(FString::Printf(TEXT("%d morceaux poses, echelle %.2f%s"), Morceaux.Num(), Echelle, bTourner ? TEXT(", tournee de 90 degres") : TEXT("")),
+		FColor::Green);
 }

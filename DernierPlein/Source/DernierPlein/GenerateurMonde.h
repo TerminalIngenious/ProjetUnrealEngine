@@ -9,17 +9,45 @@ class UInstancedStaticMeshComponent;
 class UMaterialInterface;
 class UMaterialInstanceDynamic;
 class UStaticMesh;
+class UDirectionalLightComponent;
+class USkyLightComponent;
+class UExponentialHeightFogComponent;
+class APostProcessVolume;
+
+/** Un point de la ligne centrale d'une route (en metres). */
+struct FPointRoute
+{
+	FVector2D Position;
+	FVector2D Direction;
+	float Hauteur = 0.f;
+	float Distance = 0.f; // depuis le debut de la route
+	int32 Route = 0;
+};
+
+/** Une route entre deux carrefours. */
+struct FRouteMonde
+{
+	int32 Debut = 0;
+	int32 Fin = 0;
+	TArray<FVector2D> Passages;   // points de passage entre les deux carrefours
+	FString NomDepuisDebut;       // ce qu'affiche le panneau quand on part du debut
+	FString NomDepuisFin;         // ... quand on part de la fin
+	TArray<float> Stations;       // positions des stations (0..1 le long de la route)
+	TArray<FVector2D> Jerricans;  // (position 0..1, decalage lateral en m)
+	int32 PremierPoint = 0;       // index dans le tableau des points
+	int32 NbPoints = 0;
+	float Longueur = 0.f;
+};
 
 /**
  * Genere tout le niveau au lancement de la partie :
- * - un terrain en 3 zones bien distinctes : desert (sable, dunes, cactus), montagnes (roche, cols, sapins),
- *   prairie (herbe, collines douces, arbres) ;
- * - une route continue du depart a l'arrivee, avec ligne centrale ;
- * - le decor (formes simples du moteur, en couleur) ;
- * - le gameplay : stations-service, jerricans, portiques de zone, ligne d'arrivee, position de depart.
+ * - 6 zones : montagnes, foret (de nuit), ville / desert, prairie, lac ;
+ * - un reseau de routes en boucle avec 4 carrefours et des panneaux de direction
+ *   (zone, distance jusqu'a l'arrivee, stations sur le chemin) ;
+ * - le decor de chaque zone, l'eau du lac, les immeubles de la ville ;
+ * - le gameplay : depart dans le desert, stations, jerricans, arrivee en ville.
  *
- * Utilisation : creer une map vide (File > New Level > Basic) et l'enregistrer sous Content/Maps/DernierPlein_Route.
- * Le generateur s'ajoute alors tout seul au lancement (on peut aussi le glisser a la main depuis Place Actors).
+ * Utilisation : map vide Content/Maps/DernierPlein_Route (le generateur s'ajoute tout seul au lancement).
  * Tout est construit en jeu (Play) : dans l'editeur, la map parait vide, c'est normal.
  */
 UCLASS()
@@ -32,17 +60,9 @@ public:
 
 	virtual void Tick(float DeltaSeconds) override;
 
-	/** Longueur de chaque zone en metres, a vol d'oiseau (la route fait un peu plus a cause des virages). */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Monde", meta = (ClampMin = "500"))
-	float LongueurZone = 2200.f;
-
 	/** Change la disposition aleatoire du decor. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Monde")
 	int32 Graine = 1234;
-
-	/** Le soir tombe en entrant dans la prairie (zone 3). */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Monde")
-	bool bSoirZone3 = true;
 
 	/** A cocher seulement si le sol est invisible ou transparent vu d'en haut. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Monde")
@@ -58,37 +78,35 @@ protected:
 	TObjectPtr<UProceduralMeshComponent> Terrain;
 
 	UPROPERTY(VisibleAnywhere, Category = "Monde")
-	TObjectPtr<UProceduralMeshComponent> Route;
+	TObjectPtr<UProceduralMeshComponent> Routes;
 
 private:
-	// --- Forme du monde (tout en metres) ---
-	float PoidsDesert(float X) const;
-	float PoidsPrairie(float X) const;
-	float PoidsMontagne(float X) const;
-	/** Position laterale (Y) du milieu de la route. */
-	float CentreRoute(float X) const;
-	/** Pente laterale de la route (dY/dX). */
-	float PenteRoute(float X) const;
-	/** Altitude de la route. */
-	float HauteurRoute(float X) const;
-	/** Altitude du terrain en un point. */
+	// --- Zones (0 Montagnes, 1 Foret, 2 Ville, 3 Desert, 4 Prairie, 5 Lac) ---
+	int32 ZoneEn(float X, float Y) const;
+	void PoidsZones(float X, float Y, float Poids[6]) const;
+	float HauteurBase(float X, float Y) const;
 	float HauteurTerrain(float X, float Y) const;
-	/** Distance d'un point au milieu de la route. */
-	float DistanceRoute(float X, float Y) const;
-	float Fin() const { return 3.f * LongueurZone; }
+	float ProfondeurLac(float X, float Y) const;
+	/** Point de route le plus proche (index), et sa distance. -1 si aucun a moins de 100 m. */
+	int32 PointLePlusProche(float X, float Y, float& Distance) const;
 
-	/** Point du monde (en cm) sur la route : Decalage > 0 = a droite, Hauteur = au-dessus de la route. */
-	FVector PointRoute(float X, float Decalage, float Hauteur) const;
-	/** Point au sol (route ou terrain) a cote de la route, en cm. */
-	FVector PointAuSol(float X, float Decalage, float Hauteur) const;
-	FRotator OrientationRoute(float X) const;
+	FVector VersMonde(const FVector2D& P, float Hauteur) const { return FVector(P.X, P.Y, Hauteur) * 100.f; }
+	/** Point le long d'une route (Fraction 0..1), decale lateralement (m, > 0 = a droite). */
+	FVector PointSurRoute(int32 Route, float Fraction, float Decalage, float AuDessus) const;
+	FRotator OrientationSurRoute(int32 Route, float Fraction) const;
 
 	// --- Construction ---
+	void DefinirReseau();
+	void TracerRoutes();
 	void ConstruireTerrain();
-	void ConstruireRoute();
+	void ConstruireRoutes();
+	void ConstruireEau();
 	void Decorer();
+	void PlacerPanneaux();
 	void PlacerJeu();
 	void CacherSolParDefaut();
+	void PreparerAmbiance();
+	void MettreAJourAmbiance(float DeltaSeconds, bool bNuit);
 	void AjouterTriangle(TArray<int32>& Triangles, const TArray<FVector>& Points, int32 A, int32 B, int32 C) const;
 
 	UMaterialInstanceDynamic* Materiau(const FLinearColor& Couleur);
@@ -97,5 +115,20 @@ private:
 	UPROPERTY()
 	TObjectPtr<UMaterialInterface> MateriauBase;
 
+	TArray<FVector2D> Carrefours;
+	TArray<FRouteMonde> Reseau;
+	TArray<FPointRoute> Points;
+	TMap<int64, TArray<int32>> Grille; // points de route ranges par case de 100 m
+	int32 Depart = 0;
+	int32 Arrivee = 0;
+
 	bool bVoiturePlacee = false;
+	int32 ZoneJoueur = -1;
+
+	// --- Ambiance (nuit en foret) ---
+	float Nuit = 0.f;
+	TArray<TPair<TWeakObjectPtr<UDirectionalLightComponent>, float>> Soleils;
+	TArray<TPair<TWeakObjectPtr<USkyLightComponent>, float>> Ciels;
+	TArray<TPair<TWeakObjectPtr<UExponentialHeightFogComponent>, float>> Brouillards;
+	TWeakObjectPtr<APostProcessVolume> Exposition;
 };

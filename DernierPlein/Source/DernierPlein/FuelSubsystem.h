@@ -59,9 +59,9 @@ private:
 	/** Essence au depart : le plein. (Sur les maps de test du template, le JerricanTestSubsystem la descend a 40 %.) */
 	static constexpr float EssenceDepart = EssenceMax;
 	/** Consommation moteur au ralenti, en % par seconde. */
-	static constexpr float ConsoRalenti = 0.3f;
-	/** Consommation en plus, en % par seconde pour chaque km/h. A 100 km/h : 0.3 + 1.2 = 1.5 %/s, soit ~1 min de plein. */
-	static constexpr float ConsoParKmh = 0.012f;
+	static constexpr float ConsoRalenti = 0.2f;
+	/** Consommation en plus, en % par seconde pour chaque km/h. A 100 km/h : 0.2 + 0.9 = 1.1 %/s, soit ~2,5 km avec un plein. */
+	static constexpr float ConsoParKmh = 0.009f;
 	/** Temps entre la panne et le redemarrage, en secondes. */
 	static constexpr float DelaiRedemarrage = 3.f;
 

@@ -26,10 +26,17 @@ namespace
 
 void UCarrosserieTwingo::Construire()
 {
+	if (bConstruite)
+	{
+		return;
+	}
+	bConstruite = true;
+
 	USkeletalMeshComponent* Corps = GetOwner() ? Cast<USkeletalMeshComponent>(GetOwner()->GetRootComponent()) : nullptr;
 	if (!Corps)
 	{
-		Info(TEXT("la voiture n'a pas de modele squelettique a la racine"), FColor::Red);
+		Info(FString::Printf(TEXT("la racine de la voiture n'est pas un modele squelettique (%s)"),
+			GetOwner() && GetOwner()->GetRootComponent() ? *GetOwner()->GetRootComponent()->GetClass()->GetName() : TEXT("aucune")), FColor::Red);
 		return;
 	}
 

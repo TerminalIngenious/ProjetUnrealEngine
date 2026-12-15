@@ -23,9 +23,12 @@ public:
 	/** Longueur de la Twingo par rapport a la voiture d'origine (1 = meme longueur). */
 	static constexpr float Proportion = 0.92f;
 
+	/** Pose la Twingo sur la voiture (ne fait rien si c'est deja fait). */
+	void Construire();
+
 protected:
 	virtual void BeginPlay() override;
 
 private:
-	void Construire();
+	bool bConstruite = false;
 };

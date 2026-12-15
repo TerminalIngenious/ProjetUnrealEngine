@@ -6,6 +6,7 @@
 #include "Jerrican.h"
 #include "ChaosVehicleMovementComponent.h"
 #include "Components/PrimitiveComponent.h"
+#include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
@@ -313,11 +314,24 @@ void UPartieSubsystem::AppliquerVoiture()
 		return;
 	}
 
+	auto Info = [](const FString& Texte, const FColor& Couleur)
+	{
+		if (GEngine)
+		{
+			GEngine->AddOnScreenDebugMessage(-1, 10.f, Couleur, TEXT("Voiture : ") + Texte);
+		}
+	};
+
 	// Change de voiture si besoin : on remplace l'ancienne par la nouvelle, au point de depart
 	APawn* Ancienne = PC->GetPawn();
 	UClass* Classe = LoadClass<APawn>(nullptr, Choix.Classe);
-	if (Classe && Ancienne && !Ancienne->IsA(Classe))
+	if (!Classe)
 	{
+		Info(FString::Printf(TEXT("modele introuvable : %s"), Choix.Classe), FColor::Red);
+	}
+	else if (Ancienne && !Ancienne->IsA(Classe))
+	{
+		const FString NomAncienne = Ancienne->GetClass()->GetName();
 		PC->UnPossess();
 		Ancienne->Destroy();
 		FActorSpawnParameters Parametres;
@@ -325,7 +339,16 @@ void UPartieSubsystem::AppliquerVoiture()
 		if (APawn* Nouvelle = Monde->SpawnActor<APawn>(Classe, PointRespawn, Parametres))
 		{
 			PC->Possess(Nouvelle);
+			Info(FString::Printf(TEXT("%s remplacee par %s"), *NomAncienne, *Classe->GetName()), FColor::Green);
 		}
+		else
+		{
+			Info(TEXT("impossible de creer la nouvelle voiture"), FColor::Red);
+		}
+	}
+	else
+	{
+		Info(FString::Printf(TEXT("%s (deja la bonne voiture)"), Ancienne ? *Ancienne->GetClass()->GetName() : TEXT("aucune")), FColor::Green);
 	}
 
 	APawn* Voiture = PC->GetPawn();
@@ -341,6 +364,8 @@ void UPartieSubsystem::AppliquerVoiture()
 		UCarrosserieTwingo* Carrosserie = NewObject<UCarrosserieTwingo>(Voiture);
 		Carrosserie->SetupAttachment(Voiture->GetRootComponent());
 		Carrosserie->RegisterComponent();
+		Voiture->AddInstanceComponent(Carrosserie);
+		Carrosserie->Construire(); // sans attendre BeginPlay
 	}
 
 	if (UFuelSubsystem* Essence = Monde->GetSubsystem<UFuelSubsystem>())

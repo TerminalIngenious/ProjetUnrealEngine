@@ -26,8 +26,9 @@ public:
 	 * @param Dossier         chemin du dossier du modele, ex. /Game/Vehicles/Lada
 	 * @param RouesForcees    noms de morceaux a traiter comme des roues (si leur nom ne le dit pas, ex. Object_2)
 	 * @param Proportion      longueur du modele par rapport a la voiture de base (1 = meme longueur)
+	 * @param TourEnPlus      rotation en plus, en degres (180 si le modele arrive a l'envers)
 	 */
-	void Construire(const FString& Dossier, const TArray<FString>& RouesForcees, float Proportion = 0.92f);
+	void Construire(const FString& Dossier, const TArray<FString>& RouesForcees, float Proportion = 0.92f, float TourEnPlus = 0.f);
 
 	virtual void TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction) override;
 

@@ -32,6 +32,7 @@ namespace
 		const TCHAR* Dossier;       // modele 3D a poser dessus (nullptr = voiture du template telle quelle)
 		const TCHAR* RouesForcees;  // morceaux a traiter comme des roues, separes par des virgules (si leur nom ne le dit pas)
 		float Consommation;         // 1 = normale
+		float TourEnPlus;           // 180 si le modele arrive a l'envers
 		const TCHAR* Credit;        // auteur du modele (licences Creative Commons)
 	};
 
@@ -40,18 +41,18 @@ namespace
 
 	const FChoixVoiture Voitures[] = {
 		{ TEXT("Twingo"), TEXT("Petite et economique\nConsomme 25 % de moins"), Sportive,
-			TEXT("/Game/Vehicles/Twingo"), TEXT("Object_2,Object_3"), 0.75f,
+			TEXT("/Game/Vehicles/Twingo"), TEXT("Object_2,Object_3"), 0.75f, 0.f,
 			TEXT("\"Renault Twingo\" par GraveDiggerMonsterTruck (Sketchfab), CC BY") },
 		{ TEXT("Clio V6"), TEXT("Nerveuse et rapide\nConsomme 10 % de plus"), Sportive,
-			TEXT("/Game/Vehicles/ClioV6"), TEXT(""), 1.1f,
+			TEXT("/Game/Vehicles/ClioV6"), TEXT(""), 1.1f, 180.f,
 			TEXT("\"2003 Renault Clio V6 Renault Sport\" par OUTPISTON (Sketchfab), CC BY-NC-SA") },
 		{ TEXT("Lada Niva"), TEXT("4x4 increvable\nParfaite hors de la route"), ToutTerrain,
-			TEXT("/Game/Vehicles/Lada"), TEXT(""), 0.95f,
+			TEXT("/Game/Vehicles/Lada"), TEXT(""), 0.95f, 0.f,
 			TEXT("\"Lada Niva\" par Greg McKechnie (Sketchfab), CC BY") },
 		{ TEXT("La sportive"), TEXT("Rapide mais gourmande\nConsomme 25 % de plus"), Sportive,
-			nullptr, TEXT(""), 1.25f, nullptr },
+			nullptr, TEXT(""), 1.25f, 0.f, nullptr },
 		{ TEXT("Le tout-terrain"), TEXT("Robuste\nConsommation normale"), ToutTerrain,
-			nullptr, TEXT(""), 1.f, nullptr },
+			nullptr, TEXT(""), 1.f, 0.f, nullptr },
 	};
 	constexpr int32 NbVoitures = UE_ARRAY_COUNT(Voitures);
 
@@ -393,7 +394,7 @@ void UPartieSubsystem::AppliquerVoiture()
 		Habillage->SetupAttachment(Voiture->GetRootComponent());
 		Habillage->RegisterComponent();
 		Voiture->AddInstanceComponent(Habillage);
-		Habillage->Construire(Choix.Dossier, RouesForcees);
+		Habillage->Construire(Choix.Dossier, RouesForcees, 0.92f, Choix.TourEnPlus);
 	}
 
 	if (UFuelSubsystem* Essence = Monde->GetSubsystem<UFuelSubsystem>())

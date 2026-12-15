@@ -67,7 +67,7 @@ UCarrosserie::UCarrosserie()
 	PrimaryComponentTick.bStartWithTickEnabled = true;
 }
 
-void UCarrosserie::Construire(const FString& Dossier, const TArray<FString>& RouesForcees, float Proportion)
+void UCarrosserie::Construire(const FString& Dossier, const TArray<FString>& RouesForcees, float Proportion, float TourEnPlus)
 {
 	if (bConstruite)
 	{
@@ -130,7 +130,7 @@ void UCarrosserie::Construire(const FString& Dossier, const TArray<FString>& Rou
 	const bool bTourner = TailleModele.Y > TailleModele.X;
 	const double Longueur = FMath::Max(TailleModele.X, TailleModele.Y);
 	Echelle = static_cast<float>(BoiteVoiture.GetSize().X * Proportion / FMath::Max(Longueur, 1.0));
-	const FRotator Rotation(0.f, bTourner ? 90.f : 0.f, 0.f);
+	const FRotator Rotation(0.f, (bTourner ? 90.f : 0.f) + TourEnPlus, 0.f);
 	const FVector BasModele(BoiteTotale.GetCenter().X, BoiteTotale.GetCenter().Y, BoiteTotale.Min.Z);
 	const FVector BasVoiture(BoiteVoiture.GetCenter().X, BoiteVoiture.GetCenter().Y, BoiteVoiture.Min.Z);
 	SetRelativeTransform(FTransform(Rotation, BasVoiture - Rotation.RotateVector(BasModele * Echelle), FVector(Echelle)));

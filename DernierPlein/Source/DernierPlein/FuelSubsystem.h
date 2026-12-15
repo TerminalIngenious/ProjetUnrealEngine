@@ -56,8 +56,8 @@ private:
 
 	// --- Reglages ---
 	static constexpr float EssenceMax = 100.f;
-	/** Essence au depart. TEST : 40 pour voir vite l'effet des jerricans et tester la panne. Mettre EssenceMax pour le vrai jeu. */
-	static constexpr float EssenceDepart = 40.f;
+	/** Essence au depart : le plein. (Sur les maps de test du template, le JerricanTestSubsystem la descend a 40 %.) */
+	static constexpr float EssenceDepart = EssenceMax;
 	/** Consommation moteur au ralenti, en % par seconde. */
 	static constexpr float ConsoRalenti = 0.3f;
 	/** Consommation en plus, en % par seconde pour chaque km/h. A 100 km/h : 0.3 + 1.2 = 1.5 %/s, soit ~1 min de plein. */

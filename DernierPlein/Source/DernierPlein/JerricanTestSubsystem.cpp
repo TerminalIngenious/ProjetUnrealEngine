@@ -1,6 +1,7 @@
 #include "JerricanTestSubsystem.h"
 
 #include "Jerrican.h"
+#include "FuelSubsystem.h"
 #include "StationService.h"
 #include "FinDeZone.h"
 #include "Engine/World.h"
@@ -46,6 +47,12 @@ void UJerricanTestSubsystem::Tick(float DeltaTime)
 		return;
 	}
 	bFait = true;
+
+	// TEST : on part a 40 % pour voir vite l'effet des jerricans et pouvoir tester la panne
+	if (UFuelSubsystem* Essence = Monde->GetSubsystem<UFuelSubsystem>())
+	{
+		Essence->Reprendre(40.f);
+	}
 
 	FVector Avant = Voiture->GetActorForwardVector();
 	Avant.Z = 0.f;

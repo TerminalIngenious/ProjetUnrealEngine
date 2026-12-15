@@ -26,9 +26,28 @@ public:
 	/** Pose la Twingo sur la voiture (ne fait rien si c'est deja fait). */
 	void Construire();
 
+	UCarrosserieTwingo();
+	virtual void TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction) override;
+
 protected:
 	virtual void BeginPlay() override;
 
 private:
+	/** Remplace les pneus d'un bloc du modele par 4 vraies roues qui tournent et braquent. */
+	void CreerRoues(const FBox& BoitePneus, const FRotator& Rotation);
+
 	bool bConstruite = false;
+
+	/** Une roue : un pivot qui braque, et dedans un pivot qui tourne. */
+	struct FRoue
+	{
+		TWeakObjectPtr<USceneComponent> Braquage;
+		TWeakObjectPtr<USceneComponent> Rotation;
+		bool bAvant = false;
+	};
+	TArray<FRoue> Roues;
+	float RayonRoue = 30.f;   // dans les unites du modele
+	float EchelleRoue = 1.f;  // echelle appliquee au modele
+	float AngleRoues = 0.f;   // rotation actuelle, en degres
+	float LacetRoues = 0.f;   // orientation "vers l'avant" des roues dans le repere du modele
 };

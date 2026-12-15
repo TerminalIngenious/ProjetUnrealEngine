@@ -5,7 +5,7 @@
 #include "JerricanTestSubsystem.generated.h"
 
 /**
- * TEST : pose automatiquement quelques jerricans devant la voiture au lancement de la partie,
+ * TEST : pose automatiquement quelques jerricans et une station-service devant la voiture au lancement de la partie,
  * pour ne pas avoir a les placer a la main dans la map.
  * A desactiver (bActif = false) quand les jerricans seront places dans les vraies maps.
  */
@@ -34,6 +34,9 @@ private:
 
 	/** Hauteur au-dessus du sol (en cm). */
 	static constexpr float Hauteur = 80.f;
+
+	/** Distance de la station-service devant la voiture (en cm), apres le dernier jerrican. */
+	static constexpr float DistanceStation = 12500.f;
 
 	bool bFait = false;
 };

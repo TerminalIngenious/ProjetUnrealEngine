@@ -1,6 +1,7 @@
 #include "JerricanTestSubsystem.h"
 
 #include "Jerrican.h"
+#include "StationService.h"
 #include "Engine/World.h"
 #include "GameFramework/Pawn.h"
 #include "Kismet/GameplayStatics.h"
@@ -46,12 +47,12 @@ void UJerricanTestSubsystem::Tick(float DeltaTime)
 	}
 
 	FCollisionQueryParams Params(SCENE_QUERY_STAT(JerricanSol), false, Voiture);
+	const FVector Depart = Voiture->GetActorLocation();
 
-	for (int32 i = 0; i < Nombre; ++i)
+	// Renvoie le point au sol situe a Distance cm devant la voiture
+	auto PointAuSol = [&](float Distance) -> FVector
 	{
-		FVector Position = Voiture->GetActorLocation() + Avant * (DistanceDepart + Ecart * i);
-
-		// Cherche le sol sous le point pour poser le jerrican a la bonne hauteur
+		FVector Position = Depart + Avant * Distance;
 		FHitResult Sol;
 		const FVector Haut = Position + FVector(0.f, 0.f, 2000.f);
 		const FVector Bas = Position - FVector(0.f, 0.f, 5000.f);
@@ -59,10 +60,20 @@ void UJerricanTestSubsystem::Tick(float DeltaTime)
 		{
 			Position = Sol.ImpactPoint;
 		}
-		Position.Z += Hauteur;
+		return Position;
+	};
 
-		FActorSpawnParameters SpawnParams;
-		SpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	FActorSpawnParameters SpawnParams;
+	SpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+
+	for (int32 i = 0; i < Nombre; ++i)
+	{
+		const FVector Position = PointAuSol(DistanceDepart + Ecart * i) + FVector(0.f, 0.f, Hauteur);
 		Monde->SpawnActor<AJerrican>(AJerrican::StaticClass(), Position, FRotator::ZeroRotator, SpawnParams);
 	}
+
+	// Une station-service apres les jerricans, orientee comme la voiture (pompe sur le cote)
+	const FVector PositionStation = PointAuSol(DistanceStation) + FVector(0.f, 0.f, 3.f);
+	Monde->SpawnActor<AStationService>(AStationService::StaticClass(), PositionStation,
+		FRotator(0.f, Avant.Rotation().Yaw, 0.f), SpawnParams);
 }

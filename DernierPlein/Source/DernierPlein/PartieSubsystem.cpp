@@ -4,6 +4,7 @@
 #include "FuelSubsystem.h"
 #include "GenerateurMonde.h"
 #include "Jerrican.h"
+#include "VoyageReel.h"
 #include "ChaosVehicleMovementComponent.h"
 #include "Components/PrimitiveComponent.h"
 #include "Engine/Engine.h"
@@ -87,6 +88,20 @@ void UPartieSubsystem::OnWorldBeginPlay(UWorld& InWorld)
 {
 	Super::OnWorldBeginPlay(InWorld);
 	CreerInterface(InWorld);
+
+	// Sur la map DernierPlein_France : le road trip dans la vraie France (Cesium)
+	if (UGameplayStatics::GetCurrentLevelName(&InWorld, true) == TEXT("DernierPlein_France"))
+	{
+		bool bDejaPresent = false;
+		for (TActorIterator<AVoyageReel> It(&InWorld); It; ++It)
+		{
+			bDejaPresent = true;
+		}
+		if (!bDejaPresent)
+		{
+			InWorld.SpawnActor<AVoyageReel>(AVoyageReel::StaticClass(), FVector::ZeroVector, FRotator::ZeroRotator);
+		}
+	}
 
 	// Sur la map DernierPlein_Route, le monde est genere automatiquement
 	if (UGameplayStatics::GetCurrentLevelName(&InWorld, true) == TEXT("DernierPlein_Route"))
@@ -277,6 +292,18 @@ void UPartieSubsystem::DefinirDepart(const FString& NomZone, const FTransform& D
 	{
 		TempsDepart = GetWorld()->GetTimeSeconds();
 	}
+	Banniere(NomZone);
+}
+
+void UPartieSubsystem::ChangerDeLieu(const FString& NomZone, const FTransform& Depart)
+{
+	if (bTerminee)
+	{
+		return;
+	}
+	ZoneActuelle = NomZone;
+	PointRespawn = Depart;
+	TeleporterVoiture(Depart);
 	Banniere(NomZone);
 }
 

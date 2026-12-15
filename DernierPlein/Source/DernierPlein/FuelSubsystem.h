@@ -49,6 +49,9 @@ public:
 	/** Consommation de la voiture choisie (1 = normale, 0.75 = economique, 1.25 = gourmande). */
 	void DefinirConsommation(float Multiplicateur) { Consommation = Multiplicateur; }
 
+	/** Consommation propre a la carte / a l'etape (s'ajoute a celle de la voiture). */
+	void DefinirFacteurMonde(float Multiplicateur) { FacteurMonde = Multiplicateur; }
+
 protected:
 	virtual bool DoesSupportWorldType(const EWorldType::Type WorldType) const override;
 
@@ -70,6 +73,7 @@ private:
 
 	float Essence = EssenceDepart;
 	float Consommation = 1.f;
+	float FacteurMonde = 1.f;
 	bool bPanne = false;
 
 	TSharedPtr<SWidget> Jauge;

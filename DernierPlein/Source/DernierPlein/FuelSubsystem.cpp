@@ -73,7 +73,7 @@ void UFuelSubsystem::Tick(float DeltaTime)
 
 	// Vitesse en km/h (Unreal travaille en cm/s)
 	const float VitesseKmh = Voiture->GetVelocity().Size() * 0.036f;
-	const float Conso = (ConsoRalenti + ConsoParKmh * VitesseKmh) * Consommation;
+	const float Conso = (ConsoRalenti + ConsoParKmh * VitesseKmh) * Consommation * FacteurMonde;
 
 	Essence = FMath::Max(0.f, Essence - Conso * DeltaTime);
 	if (Essence <= 0.f)

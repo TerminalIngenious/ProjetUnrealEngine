@@ -85,3 +85,6 @@ DerivedDataCache/
 
 # Pack City Park Environment Collection : trop gros pour GitHub, chaque PC le migre lui-meme
 DernierPlein/Content/CityPark/
+
+# Plugin Cesium for Unreal (a telecharger par chacun, trop lourd pour Git)
+DernierPlein/Plugins/CesiumForUnreal/

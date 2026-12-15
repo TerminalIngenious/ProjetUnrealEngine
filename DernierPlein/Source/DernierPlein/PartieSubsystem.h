@@ -37,6 +37,9 @@ public:
 	/** Fixe la position de depart (et premier point de respawn) et y place la voiture. Utilise par le generateur de monde. */
 	void DefinirDepart(const FString& NomZone, const FTransform& Depart);
 
+	/** Nouvelle etape dans un autre lieu : nouveau nom, nouveau respawn, la voiture y est teleportee (sans compter de panne). */
+	void ChangerDeLieu(const FString& NomZone, const FTransform& Depart);
+
 	void JerricanRamasse() { ++NbJerricans; }
 
 	UFUNCTION(BlueprintPure, Category = "Partie")

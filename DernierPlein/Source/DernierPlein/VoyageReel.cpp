@@ -1,0 +1,661 @@
+#include "VoyageReel.h"
+
+#include "FuelSubsystem.h"
+#include "Jerrican.h"
+#include "PartieSubsystem.h"
+#include "StationService.h"
+#include "Cesium3DTileset.h"
+#include "CesiumGeoreference.h"
+#include "CesiumSunSky.h"
+#include "Camera/PlayerCameraManager.h"
+#include "Components/DirectionalLightComponent.h"
+#include "Components/ExponentialHeightFogComponent.h"
+#include "Components/PrimitiveComponent.h"
+#include "Components/SkyAtmosphereComponent.h"
+#include "Components/SkyLightComponent.h"
+#include "Components/StaticMeshComponent.h"
+#include "Engine/Engine.h"
+#include "Engine/GameViewportClient.h"
+#include "Engine/StaticMesh.h"
+#include "Engine/StaticMeshActor.h"
+#include "Engine/World.h"
+#include "EngineUtils.h"
+#include "GameFramework/Pawn.h"
+#include "GameFramework/PlayerController.h"
+#include "InputCoreTypes.h"
+#include "Kismet/GameplayStatics.h"
+#include "Materials/MaterialInstanceDynamic.h"
+#include "Materials/MaterialInterface.h"
+#include "HAL/FileManager.h"
+#include "Misc/FileHelper.h"
+#include "Misc/Paths.h"
+#include "Styling/CoreStyle.h"
+#include "UObject/ConstructorHelpers.h"
+#include "Widgets/Layout/SBorder.h"
+#include "Widgets/Layout/SBox.h"
+#include "Widgets/SBoxPanel.h"
+#include "Widgets/Text/STextBlock.h"
+
+// =============================================================================================
+// Les etapes du road trip. Coordonnees GPS en degres (latitude, longitude).
+// Pour corriger un point : rouler a l'endroit voulu, appuyer sur G, et recopier les coordonnees ici.
+// =============================================================================================
+
+namespace
+{
+	struct FPointGps
+	{
+		double Lat;
+		double Lon;
+	};
+
+	struct FEtape
+	{
+		const TCHAR* Nom;          // affiche dans le bandeau et en bas a gauche
+		const TCHAR* Objectif;     // ce qu'il faut rejoindre
+		FPointGps Depart;
+		FPointGps Regard;          // la voiture part tournee vers ce point
+		FPointGps Arrivee;
+		double Hauteur;            // altitude approximative du depart, au-dessus de l'ellipsoide (m)
+		float Consommation;        // multiplicateur de consommation pour cette etape
+		TArray<FPointGps> Jerricans;
+		TArray<FPointGps> Stations;
+	};
+
+	const TArray<FEtape>& Etapes()
+	{
+		static const TArray<FEtape> Liste = {
+			{ TEXT("Etape 1 : Paris"), TEXT("la tour Eiffel (pont d'Iena)"),
+				{ 48.86720, 2.31620 }, { 48.86844, 2.31234 }, { 48.86010, 2.29190 },
+				80.0, 0.6f,
+				{ { 48.86844, 2.31234 }, { 48.87285, 2.29710 } },
+				{ { 48.87147, 2.30260 } } },
+
+			{ TEXT("Etape 2 : Les Alpes"), TEXT("le sommet du col du Galibier"),
+				{ 45.03470, 6.40530 }, { 45.06420, 6.40780 }, { 45.06420, 6.40780 },
+				2110.0, 0.3f,
+				{},
+				{} },
+
+			{ TEXT("Etape 3 : La dune du Pilat"), TEXT("le sommet de la dune"),
+				{ 44.57900, -1.21600 }, { 44.58940, -1.21310 }, { 44.58940, -1.21310 },
+				90.0, 1.f,
+				{ { 44.58400, -1.21480 } },
+				{} },
+
+			{ TEXT("Etape 4 : Nice"), TEXT("le bout de la promenade des Anglais"),
+				{ 43.68930, 7.24200 }, { 43.69200, 7.25000 }, { 43.69430, 7.28030 },
+				55.0, 0.6f,
+				{ { 43.69200, 7.25000 }, { 43.69460, 7.26800 } },
+				{ { 43.69460, 7.25750 } } },
+		};
+		return Liste;
+	}
+
+	/** Google Photorealistic 3D Tiles, sur Cesium ion. */
+	constexpr int64 AssetGoogle = 2275207;
+	/** Distance a laquelle l'objectif est atteint (cm). */
+	constexpr double RayonObjectif = 6000.0;
+	/** Hauteur de la voiture au-dessus du sol au depart (cm). */
+	constexpr double AuDessusDuSol = 120.0;
+	/** La balise (cylindre de 300 m centre sur sa position) est remontee pour poser sa base au sol. */
+	constexpr double MiHauteurBalise = 15000.0;
+
+	void Message(const FString& Texte, const FColor& Couleur, float Duree = 8.f)
+	{
+		if (GEngine)
+		{
+			GEngine->AddOnScreenDebugMessage(-1, Duree, Couleur, Texte);
+		}
+	}
+}
+
+AVoyageReel::AVoyageReel()
+{
+	PrimaryActorTick.bCanEverTick = true;
+	RootComponent = CreateDefaultSubobject<USceneComponent>(TEXT("Racine"));
+
+	// Colonne jaune geante sur l'objectif, visible de loin
+	Balise = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("Balise"));
+	Balise->SetupAttachment(RootComponent);
+	Balise->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	Balise->SetCastShadow(false);
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> Cylindre(TEXT("/Engine/BasicShapes/Cylinder.Cylinder"));
+	if (Cylindre.Succeeded())
+	{
+		Balise->SetStaticMesh(Cylindre.Object);
+	}
+	Balise->SetRelativeScale3D(FVector(4.0, 4.0, 300.0)); // 4 m de large, 300 m de haut
+}
+
+void AVoyageReel::BeginPlay()
+{
+	Super::BeginPlay();
+
+	if (UMaterialInterface* Base = LoadObject<UMaterialInterface>(nullptr, TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial")))
+	{
+		UMaterialInstanceDynamic* Jaune = UMaterialInstanceDynamic::Create(Base, this);
+		Jaune->SetVectorParameterValue(TEXT("Color"), FLinearColor(1.f, 0.75f, 0.05f));
+		Balise->SetMaterial(0, Jaune);
+	}
+
+	PreparerMonde();
+	CreerAffichage();
+	CommencerEtape(0);
+}
+
+void AVoyageReel::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	if (Affichage.IsValid() && GetWorld() && GetWorld()->GetGameViewport())
+	{
+		GetWorld()->GetGameViewport()->RemoveViewportWidgetContent(Affichage.ToSharedRef());
+	}
+	Affichage.Reset();
+	Super::EndPlay(EndPlayReason);
+}
+
+// =============================================================================================
+// Mise en place : globe, tuiles 3D de Google, soleil et ciel de Cesium
+// =============================================================================================
+
+void AVoyageReel::PreparerMonde()
+{
+	UWorld* Monde = GetWorld();
+
+	// Les lumieres, le ciel et le sol d'une map "Basic" feraient double emploi avec ceux de Cesium
+	for (TActorIterator<AActor> It(Monde); It; ++It)
+	{
+		AActor* Acteur = *It;
+		if (Acteur == this || Acteur->IsA<ACesiumSunSky>() || Acteur->IsA<APawn>() || Acteur->IsA<APlayerController>())
+		{
+			continue;
+		}
+		const bool bLumiere = Acteur->FindComponentByClass<UDirectionalLightComponent>() || Acteur->FindComponentByClass<USkyLightComponent>()
+			|| Acteur->FindComponentByClass<USkyAtmosphereComponent>() || Acteur->FindComponentByClass<UExponentialHeightFogComponent>();
+		bool bSol = false;
+		if (const AStaticMeshActor* Mesh = Cast<AStaticMeshActor>(Acteur))
+		{
+			const UStaticMesh* Forme = Mesh->GetStaticMeshComponent() ? Mesh->GetStaticMeshComponent()->GetStaticMesh() : nullptr;
+			bSol = Forme && (Forme->GetName().Contains(TEXT("Floor")) || Forme->GetName().Contains(TEXT("SkySphere")));
+		}
+		if (bLumiere || bSol)
+		{
+			Acteur->SetActorHiddenInGame(true);
+			Acteur->SetActorEnableCollision(false);
+			TArray<UActorComponent*> Composants;
+			Acteur->GetComponents(Composants);
+			for (UActorComponent* Composant : Composants)
+			{
+				if (USceneComponent* Scene = Cast<USceneComponent>(Composant))
+				{
+					Scene->SetVisibility(false, true);
+				}
+			}
+		}
+	}
+
+	// Le globe (cree s'il n'existe pas)
+	Georeference = ACesiumGeoreference::GetDefaultGeoreferenceForActor(this);
+
+	// Les tuiles 3D photorealistes (reutilise celles deja posees dans la map s'il y en a)
+	for (TActorIterator<ACesium3DTileset> It(Monde); It; ++It)
+	{
+		Tuiles = *It;
+		break;
+	}
+	if (!Tuiles.IsValid())
+	{
+		if (ACesium3DTileset* Nouvelles = Monde->SpawnActor<ACesium3DTileset>(FVector::ZeroVector, FRotator::ZeroRotator))
+		{
+			Nouvelles->SetTilesetSource(ETilesetSource::FromCesiumIon);
+			Nouvelles->SetIonAssetID(AssetGoogle);
+			Tuiles = Nouvelles;
+		}
+	}
+	if (Tuiles.IsValid())
+	{
+		Tuiles->SetCreatePhysicsMeshes(true); // pour rouler dessus
+	}
+
+	// Soleil, ciel et atmosphere a l'echelle de la Terre
+	for (TActorIterator<ACesiumSunSky> It(Monde); It; ++It)
+	{
+		Soleil = *It;
+		break;
+	}
+	if (!Soleil.IsValid())
+	{
+		Soleil = Monde->SpawnActor<ACesiumSunSky>(FVector::ZeroVector, FRotator::ZeroRotator);
+	}
+	if (Soleil.IsValid())
+	{
+		Soleil->TimeZone = 1.0;     // heure de Paris
+		Soleil->SolarTime = 16.5;   // fin d'apres-midi : lumiere chaude, ombres longues
+		Soleil->Day = 21;
+		Soleil->Month = 6;
+		Soleil->Year = 2026;
+	}
+}
+
+// =============================================================================================
+// Etapes
+// =============================================================================================
+
+void AVoyageReel::CommencerEtape(int32 Index)
+{
+	const TArray<FEtape>& Liste = Etapes();
+	Etape = FMath::Clamp(Index, 0, Liste.Num() - 1);
+	const FEtape& E = Liste[Etape];
+
+	// Le monde est recentre sur le depart de l'etape
+	if (Georeference.IsValid())
+	{
+		Georeference->SetOriginLongitudeLatitudeHeight(FVector(E.Depart.Lon, E.Depart.Lat, E.Hauteur));
+	}
+	if (Soleil.IsValid())
+	{
+		Soleil->SetActorLocation(FVector::ZeroVector);
+		Soleil->UpdateSun();
+	}
+
+	// Anciens objets supprimes, nouveaux en attente du sol
+	for (FObjet& O : Objets)
+	{
+		if (O.Acteur.IsValid())
+		{
+			O.Acteur->Destroy();
+		}
+	}
+	Objets.Reset();
+	for (const FPointGps& P : E.Jerricans)
+	{
+		FObjet O;
+		O.Lat = P.Lat;
+		O.Lon = P.Lon;
+		Objets.Add(O);
+	}
+	for (const FPointGps& P : E.Stations)
+	{
+		FObjet O;
+		O.Lat = P.Lat;
+		O.Lon = P.Lon;
+		O.bStation = true;
+		Objets.Add(O);
+	}
+
+	Objectif = VersUnreal(E.Arrivee.Lat, E.Arrivee.Lon);
+	Balise->SetVisibility(true);
+	Balise->SetWorldLocation(Objectif + FVector(0.0, 0.0, MiHauteurBalise));
+
+	Etat = EEtat::Chargement;
+	TempsEtat = 0.f;
+	SolStable = 0.f;
+	bAvertiChargement = false;
+	BloquerVoiture(true);
+}
+
+void AVoyageReel::PlacerVoitureAuDepart()
+{
+	const FEtape& E = Etapes()[Etape];
+	FVector Sol;
+	if (!TrouverSol(FVector::ZeroVector, Sol))
+	{
+		return;
+	}
+	const FVector Regard = VersUnreal(E.Regard.Lat, E.Regard.Lon);
+	FRotator Direction = (Regard - Sol).GetSafeNormal2D().Rotation();
+	Direction.Pitch = 0.f;
+	Direction.Roll = 0.f;
+	const FTransform Depart(Direction, Sol + FVector(0.0, 0.0, AuDessusDuSol));
+
+	BloquerVoiture(false);
+	if (UPartieSubsystem* Partie = GetWorld()->GetSubsystem<UPartieSubsystem>())
+	{
+		if (Etape == 0)
+		{
+			Partie->DefinirDepart(E.Nom, Depart);
+		}
+		else
+		{
+			Partie->ChangerDeLieu(E.Nom, Depart);
+		}
+	}
+	if (UFuelSubsystem* Essence = GetWorld()->GetSubsystem<UFuelSubsystem>())
+	{
+		Essence->DefinirFacteurMonde(E.Consommation);
+		if (Etape > 0)
+		{
+			Essence->Reprendre(100.f); // le plein est offert a chaque nouvelle etape
+		}
+	}
+
+	if (APlayerController* PC = UGameplayStatics::GetPlayerController(this, 0))
+	{
+		if (PC->PlayerCameraManager)
+		{
+			PC->PlayerCameraManager->StartCameraFade(1.f, 0.f, 1.f, FLinearColor::Black, false, false);
+		}
+	}
+	Message(FString::Printf(TEXT("%s - objectif : %s"), E.Nom, E.Objectif), FColor::Cyan);
+
+	Etat = EEtat::EnRoute;
+	TempsEtat = 0.f;
+}
+
+void AVoyageReel::EtapeSuivante()
+{
+	if (Etape + 1 >= Etapes().Num())
+	{
+		Etat = EEtat::Termine;
+		Balise->SetVisibility(false);
+		if (UPartieSubsystem* Partie = GetWorld()->GetSubsystem<UPartieSubsystem>())
+		{
+			Partie->Arrivee();
+		}
+		return;
+	}
+
+	// Ecran noir, puis changement de lieu
+	if (APlayerController* PC = UGameplayStatics::GetPlayerController(this, 0))
+	{
+		if (PC->PlayerCameraManager)
+		{
+			PC->PlayerCameraManager->StartCameraFade(0.f, 1.f, 0.8f, FLinearColor::Black, false, true);
+		}
+	}
+	Message(FString::Printf(TEXT("Direction : %s"), Etapes()[Etape + 1].Nom), FColor::Cyan, 4.f);
+	Etat = EEtat::Transition;
+	TempsEtat = 0.f;
+}
+
+void AVoyageReel::Tick(float DeltaSeconds)
+{
+	Super::Tick(DeltaSeconds);
+	TempsEtat += DeltaSeconds;
+
+	// Pas de voiture dans une map vide (pas de Player Start) : on en cree une
+	APlayerController* PC = UGameplayStatics::GetPlayerController(this, 0);
+	if (PC && !PC->GetPawn())
+	{
+		if (UClass* Classe = LoadClass<APawn>(nullptr,
+			TEXT("/Game/VehicleTemplate/Blueprints/SportsCar/BP_VehicleAdvSportsCar.BP_VehicleAdvSportsCar_C")))
+		{
+			FActorSpawnParameters Parametres;
+			Parametres.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+			if (APawn* Nouvelle = GetWorld()->SpawnActor<APawn>(Classe, FVector(0.0, 0.0, 500.0), FRotator::ZeroRotator, Parametres))
+			{
+				PC->Possess(Nouvelle);
+				BloquerVoiture(Etat == EEtat::Chargement);
+			}
+		}
+	}
+
+	if (PC)
+	{
+		if (PC->WasInputKeyJustPressed(EKeys::G))
+		{
+			Relever();
+		}
+		if (PC->WasInputKeyJustPressed(EKeys::PageDown) && Etat == EEtat::EnRoute)
+		{
+			EtapeSuivante();
+		}
+	}
+
+	switch (Etat)
+	{
+	case EEtat::Chargement:
+	{
+		// La voiture attend au-dessus du depart (elle peut avoir ete remplacee par l'ecran de choix)
+		BloquerVoiture(true);
+		FVector Sol;
+		if (TrouverSol(FVector::ZeroVector, Sol))
+		{
+			SolStable += DeltaSeconds;
+		}
+		else
+		{
+			SolStable = 0.f;
+		}
+		const float Progression = Tuiles.IsValid() ? Tuiles->GetLoadProgress() : 0.f;
+		if (SolStable > 2.f && (Progression > 95.f || SolStable > 6.f))
+		{
+			PlacerVoitureAuDepart();
+		}
+		else if (TempsEtat > 25.f && !bAvertiChargement)
+		{
+			bAvertiChargement = true;
+			Message(TEXT("Le monde reel ne se charge pas : verifie Internet et la connexion a Cesium ion (panneau Cesium > Connect, puis Token)."),
+				FColor::Red, 30.f);
+		}
+		break;
+	}
+	case EEtat::Transition:
+		if (TempsEtat > 1.f)
+		{
+			CommencerEtape(Etape + 1);
+		}
+		break;
+	case EEtat::EnRoute:
+	{
+		APawn* V = Voiture();
+		if (V && FVector::Dist2D(V->GetActorLocation(), Objectif) < RayonObjectif)
+		{
+			EtapeSuivante();
+		}
+		break;
+	}
+	default:
+		break;
+	}
+
+	MettreAJourObjets();
+}
+
+// =============================================================================================
+// Stations, jerricans et balise : poses au sol des que le terrain est la
+// =============================================================================================
+
+void AVoyageReel::MettreAJourObjets()
+{
+	const float Maintenant = GetWorld()->GetTimeSeconds();
+	if (Maintenant < ProchaineMaj || Etat == EEtat::Transition)
+	{
+		return;
+	}
+	ProchaineMaj = Maintenant + 0.5f;
+
+	const APawn* V = Voiture();
+	const FVector PositionVoiture = V ? V->GetActorLocation() : FVector::ZeroVector;
+
+	// La balise de l'objectif suit le sol
+	FVector Sol;
+	if (TrouverSol(Objectif, Sol))
+	{
+		Objectif = Sol;
+		Balise->SetWorldLocation(Sol + FVector(0.0, 0.0, MiHauteurBalise));
+	}
+
+	FActorSpawnParameters Parametres;
+	Parametres.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	for (FObjet& O : Objets)
+	{
+		if (O.bPose && (O.bAffine || !O.Acteur.IsValid()))
+		{
+			continue; // deja en place, ou jerrican deja ramasse
+		}
+		const FVector Approx = O.Acteur.IsValid() ? O.Acteur->GetActorLocation() : VersUnreal(O.Lat, O.Lon);
+		const bool bProche = FVector::Dist2D(Approx, PositionVoiture) < 30000.0; // 300 m : terrain precis
+		if (O.bPose && !bProche)
+		{
+			continue;
+		}
+		if (!TrouverSol(Approx, Sol))
+		{
+			continue;
+		}
+		const FVector Position = Sol + FVector(0.0, 0.0, O.bStation ? 0.0 : 80.0);
+		if (!O.Acteur.IsValid())
+		{
+			if (O.bStation)
+			{
+				O.Acteur = GetWorld()->SpawnActor<AStationService>(AStationService::StaticClass(), Position, FRotator::ZeroRotator, Parametres);
+			}
+			else
+			{
+				O.Acteur = GetWorld()->SpawnActor<AJerrican>(AJerrican::StaticClass(), Position, FRotator::ZeroRotator, Parametres);
+			}
+		}
+		else
+		{
+			O.Acteur->SetActorLocation(Position);
+		}
+		O.bPose = true;
+		O.bAffine = bProche;
+	}
+}
+
+// =============================================================================================
+// Outils
+// =============================================================================================
+
+FVector AVoyageReel::VersUnreal(double Lat, double Lon) const
+{
+	if (!Georeference.IsValid())
+	{
+		return FVector::ZeroVector;
+	}
+	return Georeference->TransformLongitudeLatitudeHeightPositionToUnreal(FVector(Lon, Lat, Etapes()[Etape].Hauteur));
+}
+
+bool AVoyageReel::TrouverSol(const FVector& Autour, FVector& Sol) const
+{
+	FCollisionQueryParams Parametres(TEXT("SolReel"), false, this);
+	if (const APawn* V = Voiture())
+	{
+		Parametres.AddIgnoredActor(V);
+	}
+	for (const FObjet& O : Objets)
+	{
+		if (O.Acteur.IsValid())
+		{
+			Parametres.AddIgnoredActor(O.Acteur.Get());
+		}
+	}
+	const FVector Haut(Autour.X, Autour.Y, Autour.Z + 200000.0);
+	const FVector Bas(Autour.X, Autour.Y, Autour.Z - 200000.0);
+	FHitResult Impact;
+	if (GetWorld()->LineTraceSingleByChannel(Impact, Haut, Bas, ECC_Visibility, Parametres)
+		|| GetWorld()->LineTraceSingleByChannel(Impact, Haut, Bas, ECC_WorldStatic, Parametres))
+	{
+		Sol = Impact.ImpactPoint;
+		return true;
+	}
+	return false;
+}
+
+APawn* AVoyageReel::Voiture() const
+{
+	return UGameplayStatics::GetPlayerPawn(this, 0);
+}
+
+void AVoyageReel::BloquerVoiture(bool bBloquer)
+{
+	APawn* V = Voiture();
+	UPrimitiveComponent* Corps = V ? Cast<UPrimitiveComponent>(V->GetRootComponent()) : nullptr;
+	if (!Corps)
+	{
+		return;
+	}
+	if (bBloquer)
+	{
+		if (Corps->IsSimulatingPhysics())
+		{
+			Corps->SetSimulatePhysics(false);
+		}
+		V->SetActorLocation(FVector(0.0, 0.0, 300.0)); // la camera reste au-dessus du depart : le terrain s'y charge en premier
+	}
+	else if (!Corps->IsSimulatingPhysics())
+	{
+		Corps->SetSimulatePhysics(true);
+	}
+}
+
+void AVoyageReel::Relever()
+{
+	const APawn* V = Voiture();
+	if (!V || !Georeference.IsValid())
+	{
+		return;
+	}
+	const FVector Gps = Georeference->TransformUnrealPositionToLongitudeLatitudeHeight(V->GetActorLocation());
+	const FString Ligne = FString::Printf(TEXT("%s : { %.5f, %.5f }  (altitude %.0f m)"), Etapes()[Etape].Nom, Gps.Y, Gps.X, Gps.Z);
+	Message(TEXT("Releve -> ") + Ligne, FColor::Yellow, 20.f);
+	FFileHelper::SaveStringToFile(Ligne + LINE_TERMINATOR, *(FPaths::ProjectDir() / TEXT("Releves.txt")),
+		FFileHelper::EEncodingOptions::AutoDetect, &IFileManager::Get(), FILEWRITE_Append);
+}
+
+FString AVoyageReel::TexteObjectif() const
+{
+	const FEtape& E = Etapes()[Etape];
+	switch (Etat)
+	{
+	case EEtat::Chargement:
+		return FString::Printf(TEXT("%s\nChargement du monde reel... %.0f %%"), E.Nom, Tuiles.IsValid() ? Tuiles->GetLoadProgress() : 0.f);
+	case EEtat::Transition:
+		return TEXT("En route vers l'etape suivante...");
+	case EEtat::Termine:
+		return FString();
+	default:
+		break;
+	}
+
+	const APawn* V = Voiture();
+	if (!V)
+	{
+		return FString();
+	}
+	const FVector VersObjectif = Objectif - V->GetActorLocation();
+	const double Km = VersObjectif.Size2D() / 100000.0;
+
+	// Direction de l'objectif par rapport a l'avant de la voiture
+	const FVector Local = V->GetActorTransform().InverseTransformVectorNoScale(VersObjectif.GetSafeNormal2D());
+	const double Angle = FMath::RadiansToDegrees(FMath::Atan2(Local.Y, Local.X)); // > 0 : a droite
+	const TCHAR* Direction = TEXT("tout droit");
+	if (FMath::Abs(Angle) > 135.0)       { Direction = TEXT("derriere toi"); }
+	else if (Angle > 60.0)               { Direction = TEXT("a droite"); }
+	else if (Angle > 20.0)               { Direction = TEXT("legerement a droite"); }
+	else if (Angle < -60.0)              { Direction = TEXT("a gauche"); }
+	else if (Angle < -20.0)              { Direction = TEXT("legerement a gauche"); }
+
+	return FString::Printf(TEXT("%s\nObjectif : %s\n%.1f km  -  %s"), E.Nom, E.Objectif, Km, Direction);
+}
+
+void AVoyageReel::CreerAffichage()
+{
+	UGameViewportClient* Client = GetWorld()->GetGameViewport();
+	if (!Client)
+	{
+		return;
+	}
+	TWeakObjectPtr<AVoyageReel> Self(this);
+	Affichage = SNew(SBox)
+		.HAlign(HAlign_Center)
+		.VAlign(VAlign_Top)
+		.Padding(FMargin(0.f, 24.f, 0.f, 0.f))
+		[
+			SNew(SBorder)
+			.BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush"))
+			.BorderBackgroundColor(FLinearColor(0.f, 0.f, 0.f, 0.55f))
+			.Padding(FMargin(18.f, 10.f))
+			.Visibility_Lambda([Self]() { return Self.IsValid() && !Self->TexteObjectif().IsEmpty() ? EVisibility::HitTestInvisible : EVisibility::Collapsed; })
+			[
+				SNew(STextBlock)
+				.Font(FCoreStyle::GetDefaultFontStyle("Bold", 18))
+				.ColorAndOpacity(FLinearColor::White)
+				.Justification(ETextJustify::Center)
+				.Text_Lambda([Self]() { return Self.IsValid() ? FText::FromString(Self->TexteObjectif()) : FText::GetEmpty(); })
+			]
+		];
+	Client->AddViewportWidgetContent(Affichage.ToSharedRef(), 5);
+}

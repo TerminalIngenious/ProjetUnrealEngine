@@ -17,9 +17,6 @@ class DERNIERPLEIN_API UCarrosserieTwingo : public USceneComponent
 	GENERATED_BODY()
 
 public:
-	/** Mettre a false pour revenir a la voiture d'origine. */
-	static constexpr bool bActive = true;
-
 	/** Rotation en plus si la Twingo roule a l'envers (mettre 180) ou de travers (90 / -90). */
 	static constexpr float LacetSupplementaire = 0.f;
 

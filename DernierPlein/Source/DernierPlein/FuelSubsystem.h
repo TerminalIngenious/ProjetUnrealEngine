@@ -46,6 +46,9 @@ public:
 	/** Bloque la voiture du joueur (accelerateur coupe, freins serres). */
 	void BloquerVoiture();
 
+	/** Consommation de la voiture choisie (1 = normale, 0.75 = economique, 1.25 = gourmande). */
+	void DefinirConsommation(float Multiplicateur) { Consommation = Multiplicateur; }
+
 protected:
 	virtual bool DoesSupportWorldType(const EWorldType::Type WorldType) const override;
 
@@ -66,6 +69,7 @@ private:
 	static constexpr float DelaiRedemarrage = 3.f;
 
 	float Essence = EssenceDepart;
+	float Consommation = 1.f;
 	bool bPanne = false;
 
 	TSharedPtr<SWidget> Jauge;

@@ -15,9 +15,35 @@
 #include "Kismet/GameplayStatics.h"
 #include "Styling/CoreStyle.h"
 #include "Widgets/Layout/SBorder.h"
+#include "Widgets/Layout/SBox.h"
 #include "Widgets/SBoxPanel.h"
 #include "Widgets/SOverlay.h"
 #include "Widgets/Text/STextBlock.h"
+
+namespace
+{
+	/** Les voitures proposees au debut de la partie. */
+	struct FChoixVoiture
+	{
+		const TCHAR* Nom;
+		const TCHAR* Description;
+		const TCHAR* Classe;
+		bool bTwingo;
+		float Consommation; // 1 = normale
+	};
+
+	const FChoixVoiture Voitures[] = {
+		{ TEXT("La Twingo"), TEXT("Petite et economique\nConsomme 25 % de moins"),
+			TEXT("/Game/VehicleTemplate/Blueprints/SportsCar/BP_VehicleAdvSportsCar.BP_VehicleAdvSportsCar_C"), true, 0.75f },
+		{ TEXT("La sportive"), TEXT("Rapide mais gourmande\nConsomme 25 % de plus"),
+			TEXT("/Game/VehicleTemplate/Blueprints/SportsCar/BP_VehicleAdvSportsCar.BP_VehicleAdvSportsCar_C"), false, 1.25f },
+		{ TEXT("Le tout-terrain"), TEXT("Robuste, a l'aise hors route\nConsommation normale"),
+			TEXT("/Game/VehicleTemplate/Blueprints/OffroadCar/BP_VehicleAdvOffroadCar.BP_VehicleAdvOffroadCar_C"), false, 1.f },
+	};
+	constexpr int32 NbVoitures = UE_ARRAY_COUNT(Voitures);
+}
+
+int32 UPartieSubsystem::DernierChoix = 0;
 
 bool UPartieSubsystem::DoesSupportWorldType(const EWorldType::Type WorldType) const
 {
@@ -61,9 +87,14 @@ void UPartieSubsystem::Deinitialize()
 		{
 			Viewport->RemoveViewportWidgetContent(EcranFin.ToSharedRef());
 		}
+		if (EcranSelection.IsValid())
+		{
+			Viewport->RemoveViewportWidgetContent(EcranSelection.ToSharedRef());
+		}
 	}
 	Interface.Reset();
 	EcranFin.Reset();
+	EcranSelection.Reset();
 	Super::Deinitialize();
 }
 
@@ -93,18 +124,6 @@ void UPartieSubsystem::Tick(float DeltaTime)
 
 	BanniereRestante = FMath::Max(0.f, BanniereRestante - DeltaTime);
 
-	// Habille la voiture du joueur en Twingo (une seule fois par voiture)
-	if (UCarrosserieTwingo::bActive)
-	{
-		APawn* VoitureJoueur = UGameplayStatics::GetPlayerPawn(Monde, 0);
-		if (VoitureJoueur && VoitureJoueur->GetRootComponent() && !VoitureJoueur->FindComponentByClass<UCarrosserieTwingo>())
-		{
-			UCarrosserieTwingo* Carrosserie = NewObject<UCarrosserieTwingo>(VoitureJoueur);
-			Carrosserie->SetupAttachment(VoitureJoueur->GetRootComponent());
-			Carrosserie->RegisterComponent();
-		}
-	}
-
 	// Debut de partie : la position de depart de la voiture sert de premier point de respawn
 	if (!bDemarre)
 	{
@@ -116,7 +135,38 @@ void UPartieSubsystem::Tick(float DeltaTime)
 		PointRespawn = Voiture->GetActorTransform();
 		TempsDepart = Monde->GetTimeSeconds();
 		bDemarre = true;
-		Banniere(ZoneActuelle);
+		Surbrillance = DernierChoix;
+		AfficherSelection();
+		return;
+	}
+
+	// Ecran de choix de la voiture : fleches (ou Q / D) pour choisir, Entree pour partir
+	if (bSelection)
+	{
+		if (UFuelSubsystem* Essence = Monde->GetSubsystem<UFuelSubsystem>())
+		{
+			Essence->BloquerVoiture();
+		}
+		APlayerController* PC = UGameplayStatics::GetPlayerController(Monde, 0);
+		if (PC)
+		{
+			if (PC->GetPawn())
+			{
+				PC->GetPawn()->DisableInput(PC);
+			}
+			if (PC->WasInputKeyJustPressed(EKeys::Left) || PC->WasInputKeyJustPressed(EKeys::Q) || PC->WasInputKeyJustPressed(EKeys::A))
+			{
+				Surbrillance = (Surbrillance + NbVoitures - 1) % NbVoitures;
+			}
+			if (PC->WasInputKeyJustPressed(EKeys::Right) || PC->WasInputKeyJustPressed(EKeys::D))
+			{
+				Surbrillance = (Surbrillance + 1) % NbVoitures;
+			}
+			if (PC->WasInputKeyJustPressed(EKeys::Enter) || PC->WasInputKeyJustPressed(EKeys::SpaceBar))
+			{
+				ValiderSelection();
+			}
+		}
 		return;
 	}
 
@@ -233,7 +283,174 @@ void UPartieSubsystem::Arrivee()
 void UPartieSubsystem::Banniere(const FString& Texte)
 {
 	TexteBanniere = Texte;
-	BanniereRestante = DureeBanniere;
+	BanniereRestante = bSelection ? 0.f : DureeBanniere;
+}
+
+void UPartieSubsystem::ValiderSelection()
+{
+	bSelection = false;
+	DernierChoix = Surbrillance;
+	if (Viewport.IsValid() && EcranSelection.IsValid())
+	{
+		Viewport->RemoveViewportWidgetContent(EcranSelection.ToSharedRef());
+	}
+	EcranSelection.Reset();
+
+	AppliquerVoiture();
+
+	// La course commence maintenant
+	TempsDepart = GetWorld()->GetTimeSeconds();
+	Banniere(ZoneActuelle);
+}
+
+void UPartieSubsystem::AppliquerVoiture()
+{
+	UWorld* Monde = GetWorld();
+	const FChoixVoiture& Choix = Voitures[FMath::Clamp(Surbrillance, 0, NbVoitures - 1)];
+	APlayerController* PC = UGameplayStatics::GetPlayerController(Monde, 0);
+	if (!PC)
+	{
+		return;
+	}
+
+	// Change de voiture si besoin : on remplace l'ancienne par la nouvelle, au point de depart
+	APawn* Ancienne = PC->GetPawn();
+	UClass* Classe = LoadClass<APawn>(nullptr, Choix.Classe);
+	if (Classe && Ancienne && !Ancienne->IsA(Classe))
+	{
+		PC->UnPossess();
+		Ancienne->Destroy();
+		FActorSpawnParameters Parametres;
+		Parametres.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AdjustIfPossibleButAlwaysSpawn;
+		if (APawn* Nouvelle = Monde->SpawnActor<APawn>(Classe, PointRespawn, Parametres))
+		{
+			PC->Possess(Nouvelle);
+		}
+	}
+
+	APawn* Voiture = PC->GetPawn();
+	if (!Voiture)
+	{
+		return;
+	}
+	TeleporterVoiture(PointRespawn); // remet aussi les commandes en marche
+
+	// Habillage Twingo
+	if (Choix.bTwingo && Voiture->GetRootComponent() && !Voiture->FindComponentByClass<UCarrosserieTwingo>())
+	{
+		UCarrosserieTwingo* Carrosserie = NewObject<UCarrosserieTwingo>(Voiture);
+		Carrosserie->SetupAttachment(Voiture->GetRootComponent());
+		Carrosserie->RegisterComponent();
+	}
+
+	if (UFuelSubsystem* Essence = Monde->GetSubsystem<UFuelSubsystem>())
+	{
+		Essence->DefinirConsommation(Choix.Consommation);
+	}
+}
+
+void UPartieSubsystem::AfficherSelection()
+{
+	if (!Viewport.IsValid())
+	{
+		return;
+	}
+	TWeakObjectPtr<UPartieSubsystem> Self(this);
+
+	TSharedRef<SHorizontalBox> Cartes = SNew(SHorizontalBox);
+	for (int32 Index = 0; Index < NbVoitures; ++Index)
+	{
+		Cartes->AddSlot()
+		.AutoWidth()
+		.Padding(14.f, 0.f)
+		[
+			SNew(SBox)
+			.WidthOverride(300.f)
+			.HeightOverride(170.f)
+			[
+				SNew(SBorder)
+				.BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush"))
+				.BorderBackgroundColor_Lambda([Self, Index]() -> FSlateColor
+				{
+					const bool bChoisie = Self.IsValid() && Self->Surbrillance == Index;
+					return FSlateColor(bChoisie ? FLinearColor(1.f, 0.65f, 0.f, 0.95f) : FLinearColor(0.15f, 0.15f, 0.15f, 0.85f));
+				})
+				.HAlign(HAlign_Center)
+				.VAlign(VAlign_Center)
+				.Padding(16.f)
+				[
+					SNew(SVerticalBox)
+					+ SVerticalBox::Slot()
+					.AutoHeight()
+					.HAlign(HAlign_Center)
+					.Padding(0.f, 0.f, 0.f, 12.f)
+					[
+						SNew(STextBlock)
+						.Font(FCoreStyle::GetDefaultFontStyle("Bold", 24))
+						.ColorAndOpacity(FLinearColor::White)
+						.Text(FText::FromString(Voitures[Index].Nom))
+					]
+					+ SVerticalBox::Slot()
+					.AutoHeight()
+					.HAlign(HAlign_Center)
+					[
+						SNew(STextBlock)
+						.Font(FCoreStyle::GetDefaultFontStyle("Regular", 14))
+						.ColorAndOpacity(FLinearColor(0.95f, 0.95f, 0.95f))
+						.Justification(ETextJustify::Center)
+						.Text(FText::FromString(Voitures[Index].Description))
+					]
+				]
+			]
+		];
+	}
+
+	EcranSelection = SNew(SBorder)
+		.BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush"))
+		.BorderBackgroundColor(FLinearColor(0.f, 0.f, 0.f, 0.6f))
+		.HAlign(HAlign_Center)
+		.VAlign(VAlign_Center)
+		[
+			SNew(SVerticalBox)
+			+ SVerticalBox::Slot()
+			.AutoHeight()
+			.HAlign(HAlign_Center)
+			.Padding(0.f, 0.f, 0.f, 10.f)
+			[
+				SNew(STextBlock)
+				.Font(FCoreStyle::GetDefaultFontStyle("Bold", 44))
+				.ColorAndOpacity(FLinearColor(1.f, 0.8f, 0.f))
+				.Text(FText::FromString(TEXT("DERNIER PLEIN")))
+			]
+			+ SVerticalBox::Slot()
+			.AutoHeight()
+			.HAlign(HAlign_Center)
+			.Padding(0.f, 0.f, 0.f, 40.f)
+			[
+				SNew(STextBlock)
+				.Font(FCoreStyle::GetDefaultFontStyle("Regular", 20))
+				.ColorAndOpacity(FLinearColor::White)
+				.Text(FText::FromString(TEXT("Choisis ta voiture")))
+			]
+			+ SVerticalBox::Slot()
+			.AutoHeight()
+			.HAlign(HAlign_Center)
+			[
+				Cartes
+			]
+			+ SVerticalBox::Slot()
+			.AutoHeight()
+			.HAlign(HAlign_Center)
+			.Padding(0.f, 40.f, 0.f, 0.f)
+			[
+				SNew(STextBlock)
+				.Font(FCoreStyle::GetDefaultFontStyle("Italic", 16))
+				.ColorAndOpacity(FLinearColor(0.85f, 0.85f, 0.85f))
+				.Text(FText::FromString(TEXT("Fleches gauche / droite pour choisir, Entree pour partir")))
+			]
+		];
+
+	Viewport->AddViewportWidgetContent(EcranSelection.ToSharedRef(), 60);
 }
 
 void UPartieSubsystem::CreerInterface(UWorld& InWorld)

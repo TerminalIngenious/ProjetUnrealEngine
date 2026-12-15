@@ -58,9 +58,9 @@ void UFuelSubsystem::Tick(float DeltaTime)
 		return;
 	}
 
-	// Partie terminee : on ne consomme plus
+	// Partie terminee ou choix de la voiture en cours : on ne consomme pas
 	const UPartieSubsystem* Partie = Monde->GetSubsystem<UPartieSubsystem>();
-	if (Partie && Partie->EstTerminee())
+	if (Partie && (Partie->EstTerminee() || Partie->EnSelection()))
 	{
 		return;
 	}
@@ -73,7 +73,7 @@ void UFuelSubsystem::Tick(float DeltaTime)
 
 	// Vitesse en km/h (Unreal travaille en cm/s)
 	const float VitesseKmh = Voiture->GetVelocity().Size() * 0.036f;
-	const float Conso = ConsoRalenti + ConsoParKmh * VitesseKmh;
+	const float Conso = (ConsoRalenti + ConsoParKmh * VitesseKmh) * Consommation;
 
 	Essence = FMath::Max(0.f, Essence - Conso * DeltaTime);
 	if (Essence <= 0.f)

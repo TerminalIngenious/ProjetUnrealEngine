@@ -42,6 +42,10 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Partie")
 	bool EstTerminee() const { return bTerminee; }
 
+	/** Vrai tant que le joueur choisit sa voiture (chrono et essence a l'arret). */
+	UFUNCTION(BlueprintPure, Category = "Partie")
+	bool EnSelection() const { return bSelection; }
+
 	UFUNCTION(BlueprintPure, Category = "Partie")
 	int32 GetNbPannes() const { return NbPannes; }
 
@@ -63,6 +67,16 @@ private:
 	void AfficherEcranFin();
 	void Banniere(const FString& Texte);
 	void TeleporterVoiture(const FTransform& Destination);
+
+	// --- Choix de la voiture ---
+	void AfficherSelection();
+	void ValiderSelection();
+	void AppliquerVoiture();
+	bool bSelection = true;
+	int32 Surbrillance = 0;
+	TSharedPtr<SWidget> EcranSelection;
+	/** Garde le dernier choix d'une partie a l'autre. */
+	static int32 DernierChoix;
 	FString TempsTexte() const;
 
 	/** Essence donnee apres une panne, en %. */

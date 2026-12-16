@@ -292,6 +292,12 @@ void AVoyageReel::CommencerEtape(int32 Index)
 	SolStable = 0.f;
 	bAvertiChargement = false;
 	BloquerVoiture(true);
+
+	// Pas de consommation pendant que le monde se charge
+	if (UFuelSubsystem* Essence = GetWorld()->GetSubsystem<UFuelSubsystem>())
+	{
+		Essence->DefinirFacteurMonde(0.f);
+	}
 }
 
 void AVoyageReel::PlacerVoitureAuDepart()

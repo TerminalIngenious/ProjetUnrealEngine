@@ -60,6 +60,7 @@ private:
 	void EtapeSuivante();
 	void MettreAJourObjets();
 	void Relever();
+	void SurveillerChute(float DeltaSeconds);
 	void CreerAffichage();
 
 	/** Position Unreal (approximative, sans le sol) d'un point GPS de l'etape en cours. */
@@ -87,6 +88,11 @@ private:
 	bool bAvertiChargement = false;
 	FVector Objectif = FVector::ZeroVector;
 	TArray<FObjet> Objets;
+
+	/** Positions sures (voiture sur le sol), une toutes les 0,5 s, pour la rattraper si elle tombe. */
+	TArray<FTransform> PositionsSures;
+	float ProchainePositionSure = 0.f;
+	float TempsSansSol = 0.f;
 
 	TSharedPtr<SWidget> Affichage;
 };

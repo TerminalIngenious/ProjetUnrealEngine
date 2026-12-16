@@ -215,6 +215,19 @@ void AVoyageReel::PreparerMonde()
 	if (Tuiles.IsValid())
 	{
 		Tuiles->SetCreatePhysicsMeshes(true); // pour rouler dessus
+
+		// Plus net de pres (16 par defaut : plus le chiffre est bas, plus c'est detaille)
+		Tuiles->SetMaximumScreenSpaceError(6.0);
+		Tuiles->MaximumSimultaneousTileLoads = 32;
+		Tuiles->MaximumCachedBytes = 768ll * 1024 * 1024;
+		// Jamais de trou : on garde l'ancienne tuile tant que la nouvelle n'est pas chargee
+		Tuiles->ForbidHoles = true;
+		// On garde le sol hors du champ de la camera (derriere, sous la voiture) : sinon il disparait
+		// et la voiture tombe dans le vide en marche arriere. Hors champ, il reste en basse definition.
+		Tuiles->EnableFrustumCulling = false;
+		Tuiles->EnableFogCulling = false;
+		Tuiles->EnforceCulledScreenSpaceError = true;
+		Tuiles->CulledScreenSpaceError = 32.0;
 	}
 
 	// Soleil, ciel et atmosphere a l'echelle de la Terre
@@ -346,6 +359,61 @@ void AVoyageReel::PlacerVoitureAuDepart()
 
 	Etat = EEtat::EnRoute;
 	TempsEtat = 0.f;
+	PositionsSures.Reset();
+	PositionsSures.Add(Depart);
+	TempsSansSol = 0.f;
+}
+
+void AVoyageReel::SurveillerChute(float DeltaSeconds)
+{
+	APawn* V = Voiture();
+	UPrimitiveComponent* Corps = V ? Cast<UPrimitiveComponent>(V->GetRootComponent()) : nullptr;
+	if (!Corps)
+	{
+		return;
+	}
+	const FVector Position = V->GetActorLocation();
+
+	// Y a-t-il du sol juste sous la voiture ?
+	FCollisionQueryParams Parametres(TEXT("SousLaVoiture"), false, V);
+	FHitResult Impact;
+	const bool bSol = GetWorld()->LineTraceSingleByChannel(Impact, Position + FVector(0.0, 0.0, 200.0),
+		Position - FVector(0.0, 0.0, 600.0), ECC_Visibility, Parametres);
+
+	if (bSol)
+	{
+		TempsSansSol = 0.f;
+		const float Maintenant = GetWorld()->GetTimeSeconds();
+		if (Maintenant >= ProchainePositionSure)
+		{
+			ProchainePositionSure = Maintenant + 0.5f;
+			FRotator Cap = V->GetActorRotation();
+			Cap.Pitch = 0.f;
+			Cap.Roll = 0.f;
+			PositionsSures.Add(FTransform(Cap, Impact.ImpactPoint + FVector(0.0, 0.0, AuDessusDuSol)));
+			if (PositionsSures.Num() > 10)
+			{
+				PositionsSures.RemoveAt(0);
+			}
+		}
+		return;
+	}
+
+	// Plus de sol : si la voiture tombe depuis un moment, on la remet ou elle etait 2 s plus tot
+	TempsSansSol += DeltaSeconds;
+	const bool bTombe = Corps->GetPhysicsLinearVelocity().Z < -800.0;
+	const bool bTropBas = PositionsSures.Num() > 0 && Position.Z < PositionsSures.Last().GetLocation().Z - 3000.0;
+	if ((TempsSansSol > 1.2f && bTombe) || bTropBas)
+	{
+		const int32 Index = FMath::Max(0, PositionsSures.Num() - 5);
+		const FTransform Retour = PositionsSures.IsValidIndex(Index) ? PositionsSures[Index] : FTransform(FVector(0.0, 0.0, 300.0));
+		PositionsSures.SetNum(Index + 1);
+		V->SetActorTransform(Retour, false, nullptr, ETeleportType::TeleportPhysics);
+		Corps->SetPhysicsLinearVelocity(FVector::ZeroVector);
+		Corps->SetPhysicsAngularVelocityInDegrees(FVector::ZeroVector);
+		TempsSansSol = 0.f;
+		Message(TEXT("Oups ! Retour sur la route"), FColor::Orange, 3.f);
+	}
 }
 
 void AVoyageReel::EtapeSuivante()
@@ -444,6 +512,7 @@ void AVoyageReel::Tick(float DeltaSeconds)
 		break;
 	case EEtat::EnRoute:
 	{
+		SurveillerChute(DeltaSeconds);
 		APawn* V = Voiture();
 		if (V && FVector::Dist2D(V->GetActorLocation(), Objectif) < RayonObjectif)
 		{

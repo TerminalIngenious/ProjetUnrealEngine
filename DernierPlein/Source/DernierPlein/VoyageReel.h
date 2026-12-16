@@ -18,7 +18,13 @@ class UStaticMeshComponent;
  * distance et direction affichees en haut de l'ecran). Stations et jerricans sont places
  * a de vraies coordonnees GPS et poses au sol des que le terrain est charge.
  *
- * Touches : G         = releve la position GPS de la voiture (ecran + fichier Releves.txt du projet)
+ * Deux rendus, a comparer avec la touche T :
+ *   - "Propre" (par defaut) : relief reel + photo satellite au sol + immeubles OpenStreetMap
+ *     (formes nettes, bonnes hauteurs, plus de voitures garees ni d'arbres "fondus")
+ *   - "Photo" : Google Photorealistic 3D Tiles (beau de loin, fondu de pres)
+ *
+ * Touches : T         = change de rendu
+ *           G         = releve la position GPS de la voiture (ecran + fichier Releves.txt du projet)
  *           Page Down = passe a l'etape suivante (pour tester)
  *
  * Cree automatiquement sur la map DernierPlein_France (voir UPartieSubsystem).
@@ -55,6 +61,10 @@ private:
 	};
 
 	void PreparerMonde();
+	void CreerCouches();
+	void ChangerDeRendu();
+	void ReprendreApresRechargement();
+	float Progression() const;
 	void CommencerEtape(int32 Index);
 	void PlacerVoitureAuDepart();
 	void EtapeSuivante();
@@ -75,7 +85,12 @@ private:
 	FString TexteObjectif() const;
 
 	TWeakObjectPtr<ACesiumGeoreference> Georeference;
-	TWeakObjectPtr<ACesium3DTileset> Tuiles;
+	/** Les couches Cesium du rendu en cours (Google 3D, ou terrain + immeubles). */
+	TArray<TWeakObjectPtr<ACesium3DTileset>> Couches;
+	bool bRenduPhoto = false;
+	/** Le chargement en cours est-il un depart d'etape (sinon : rechargement sur place apres changement de rendu) ? */
+	bool bDepartEtape = true;
+	FVector PointAttente = FVector::ZeroVector;
 	TWeakObjectPtr<ACesiumSunSky> Soleil;
 
 	UPROPERTY()

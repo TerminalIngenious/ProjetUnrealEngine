@@ -5,6 +5,7 @@
 #include "PartieSubsystem.h"
 #include "StationService.h"
 #include "Cesium3DTileset.h"
+#include "CesiumIonRasterOverlay.h"
 #include "CesiumCamera.h"
 #include "CesiumCameraManager.h"
 #include "CesiumGeoreference.h"
@@ -95,8 +96,13 @@ namespace
 		return Liste;
 	}
 
-	/** Google Photorealistic 3D Tiles, sur Cesium ion. */
+	/** Assets Cesium ion : Google Photorealistic 3D Tiles, Cesium World Terrain, Bing Maps Aerial, Cesium OSM Buildings. */
 	constexpr int64 AssetGoogle = 2275207;
+	constexpr int64 AssetTerrain = 1;
+	constexpr int64 AssetSatellite = 2;
+	constexpr int64 AssetImmeubles = 96188;
+	/** Dernier rendu choisi (garde quand on rejoue). */
+	bool GRenduPhoto = false;
 	/** Distance a laquelle l'objectif est atteint (cm). */
 	constexpr double RayonObjectif = 6000.0;
 	/** Hauteur de la voiture au-dessus du sol au depart (cm). */
@@ -211,39 +217,13 @@ void AVoyageReel::PreparerMonde()
 	// Le globe (cree s'il n'existe pas)
 	Georeference = ACesiumGeoreference::GetDefaultGeoreferenceForActor(this);
 
-	// Les tuiles 3D photorealistes (reutilise celles deja posees dans la map s'il y en a)
+	// Les couches du monde reel (celles deja posees dans la map sont retirees : le code gere tout)
 	for (TActorIterator<ACesium3DTileset> It(Monde); It; ++It)
 	{
-		Tuiles = *It;
-		break;
+		It->Destroy();
 	}
-	if (!Tuiles.IsValid())
-	{
-		if (ACesium3DTileset* Nouvelles = Monde->SpawnActor<ACesium3DTileset>(FVector::ZeroVector, FRotator::ZeroRotator))
-		{
-			Nouvelles->SetTilesetSource(ETilesetSource::FromCesiumIon);
-			Nouvelles->SetIonAssetID(AssetGoogle);
-			Tuiles = Nouvelles;
-		}
-	}
-	if (Tuiles.IsValid())
-	{
-		Tuiles->SetCreatePhysicsMeshes(true); // pour rouler dessus
-
-		// Plus net de pres (16 par defaut : plus le chiffre est bas, plus c'est detaille)
-		Tuiles->SetMaximumScreenSpaceError(6.0);
-		Tuiles->MaximumSimultaneousTileLoads = 48;
-		Tuiles->LoadingDescendantLimit = 40;
-		Tuiles->MaximumCachedBytes = 768ll * 1024 * 1024;
-		// Jamais de trou : on garde l'ancienne tuile tant que la nouvelle n'est pas chargee
-		Tuiles->ForbidHoles = true;
-		// On garde le sol hors du champ de la camera (derriere, sous la voiture) : sinon il disparait
-		// et la voiture tombe dans le vide en marche arriere. Hors champ, il reste en basse definition.
-		Tuiles->EnableFrustumCulling = false;
-		Tuiles->EnableFogCulling = false;
-		Tuiles->EnforceCulledScreenSpaceError = true;
-		Tuiles->CulledScreenSpaceError = 32.0;
-	}
+	bRenduPhoto = GRenduPhoto;
+	CreerCouches();
 
 	// Soleil, ciel et atmosphere a l'echelle de la Terre
 	for (TActorIterator<ACesiumSunSky> It(Monde); It; ++It)
@@ -276,6 +256,145 @@ void AVoyageReel::PreparerMonde()
 		Soleil->Month = 6;
 		Soleil->Year = 2026;
 	}
+}
+
+void AVoyageReel::CreerCouches()
+{
+	for (const TWeakObjectPtr<ACesium3DTileset>& Couche : Couches)
+	{
+		if (Couche.IsValid())
+		{
+			Couche->Destroy();
+		}
+	}
+	Couches.Reset();
+
+	UWorld* Monde = GetWorld();
+	auto Ajouter = [this, Monde](int64 Asset, double Detail) -> ACesium3DTileset*
+	{
+		ACesium3DTileset* Couche = Monde->SpawnActor<ACesium3DTileset>(FVector::ZeroVector, FRotator::ZeroRotator);
+		if (!Couche)
+		{
+			return nullptr;
+		}
+		Couche->SetTilesetSource(ETilesetSource::FromCesiumIon);
+		Couche->SetIonAssetID(Asset);
+		Couche->SetCreatePhysicsMeshes(true); // pour rouler dessus (et ne pas traverser les immeubles)
+		// Plus net de pres (16 par defaut : plus le chiffre est bas, plus c'est detaille)
+		Couche->SetMaximumScreenSpaceError(Detail);
+		Couche->MaximumSimultaneousTileLoads = 48;
+		Couche->LoadingDescendantLimit = 40;
+		Couche->MaximumCachedBytes = 768ll * 1024 * 1024;
+		// Jamais de trou : on garde l'ancienne tuile tant que la nouvelle n'est pas chargee
+		Couche->ForbidHoles = true;
+		// On garde le sol hors du champ de la camera (derriere, sous la voiture) : sinon il disparait
+		// et la voiture tombe dans le vide en marche arriere. Hors champ, il reste en basse definition.
+		Couche->EnableFrustumCulling = false;
+		Couche->EnableFogCulling = false;
+		Couche->EnforceCulledScreenSpaceError = true;
+		Couche->CulledScreenSpaceError = 32.0;
+		Couches.Add(Couche);
+		return Couche;
+	};
+
+	if (bRenduPhoto)
+	{
+		Ajouter(AssetGoogle, 6.0);
+	}
+	else
+	{
+		// Relief reel, habille de la photo satellite (routes, parcs, places...)
+		if (ACesium3DTileset* Terrain = Ajouter(AssetTerrain, 4.0))
+		{
+			UCesiumIonRasterOverlay* Satellite = NewObject<UCesiumIonRasterOverlay>(Terrain, TEXT("Satellite"));
+			Satellite->MaterialLayerKey = TEXT("Overlay0");
+			Satellite->IonAssetID = AssetSatellite;
+			Terrain->AddInstanceComponent(Satellite);
+			Satellite->RegisterComponent();
+		}
+		// Immeubles OpenStreetMap : formes nettes, a la bonne hauteur
+		Ajouter(AssetImmeubles, 8.0);
+	}
+}
+
+float AVoyageReel::Progression() const
+{
+	float Minimum = 100.f;
+	bool bAuMoinsUne = false;
+	for (const TWeakObjectPtr<ACesium3DTileset>& Couche : Couches)
+	{
+		if (Couche.IsValid())
+		{
+			Minimum = FMath::Min(Minimum, Couche->GetLoadProgress());
+			bAuMoinsUne = true;
+		}
+	}
+	return bAuMoinsUne ? Minimum : 0.f;
+}
+
+void AVoyageReel::ChangerDeRendu()
+{
+	const APawn* V = Voiture();
+	if (!V || Etat != EEtat::EnRoute)
+	{
+		return;
+	}
+	bRenduPhoto = !bRenduPhoto;
+	GRenduPhoto = bRenduPhoto;
+	CreerCouches();
+
+	// La voiture attend sur place que le nouveau sol soit charge
+	PointAttente = V->GetActorLocation();
+	CapDepart = FRotator(0.f, V->GetActorRotation().Yaw, 0.f);
+	bDepartEtape = false;
+	for (FObjet& O : Objets)
+	{
+		O.bAffine = false; // a reposer sur le nouveau sol
+	}
+	Etat = EEtat::Chargement;
+	TempsEtat = 0.f;
+	SolStable = 0.f;
+	BloquerVoiture(true);
+	if (UFuelSubsystem* Essence = GetWorld()->GetSubsystem<UFuelSubsystem>())
+	{
+		Essence->DefinirFacteurMonde(0.f);
+	}
+	Message(bRenduPhoto ? TEXT("Rendu : photo (Google 3D)") : TEXT("Rendu : propre (relief + satellite + immeubles)"), FColor::Cyan, 4.f);
+}
+
+void AVoyageReel::ReprendreApresRechargement()
+{
+	FVector Sol;
+	if (!TrouverSol(PointAttente, Sol, DessusDepart, DessousDepart))
+	{
+		return;
+	}
+	BloquerVoiture(false);
+	if (APawn* V = Voiture())
+	{
+		V->SetActorLocationAndRotation(Sol + FVector(0.0, 0.0, AuDessusDuSol), CapDepart, false, nullptr, ETeleportType::TeleportPhysics);
+		if (UPrimitiveComponent* Corps = Cast<UPrimitiveComponent>(V->GetRootComponent()))
+		{
+			Corps->SetPhysicsLinearVelocity(FVector::ZeroVector);
+			Corps->SetPhysicsAngularVelocityInDegrees(FVector::ZeroVector);
+		}
+	}
+	if (UFuelSubsystem* Essence = GetWorld()->GetSubsystem<UFuelSubsystem>())
+	{
+		Essence->DefinirFacteurMonde(Etapes()[Etape].Consommation);
+	}
+	if (APlayerController* PC = UGameplayStatics::GetPlayerController(this, 0))
+	{
+		if (PC->PlayerCameraManager)
+		{
+			PC->PlayerCameraManager->StartCameraFade(1.f, 0.f, 0.7f, FLinearColor::Black, false, false);
+		}
+	}
+	Etat = EEtat::EnRoute;
+	TempsEtat = 0.f;
+	PositionsSures.Reset();
+	PositionsSures.Add(FTransform(CapDepart, Sol + FVector(0.0, 0.0, AuDessusDuSol)));
+	TempsSansSol = 0.f;
 }
 
 // =============================================================================================
@@ -333,6 +452,8 @@ void AVoyageReel::CommencerEtape(int32 Index)
 	Balise->SetWorldLocation(Objectif + FVector(0.0, 0.0, MiHauteurBalise));
 
 	Etat = EEtat::Chargement;
+	bDepartEtape = true;
+	PointAttente = FVector::ZeroVector;
 	TempsEtat = 0.f;
 	SolStable = 0.f;
 	bAvertiChargement = false;
@@ -506,6 +627,10 @@ void AVoyageReel::Tick(float DeltaSeconds)
 
 	if (PC)
 	{
+		if (PC->WasInputKeyJustPressed(EKeys::T))
+		{
+			ChangerDeRendu();
+		}
 		if (PC->WasInputKeyJustPressed(EKeys::G))
 		{
 			Relever();
@@ -523,7 +648,7 @@ void AVoyageReel::Tick(float DeltaSeconds)
 		// La voiture attend au-dessus du depart (elle peut avoir ete remplacee par l'ecran de choix)
 		BloquerVoiture(true);
 		FVector Sol;
-		if (TrouverSol(FVector::ZeroVector, Sol, DessusDepart, DessousDepart))
+		if (TrouverSol(PointAttente, Sol, DessusDepart, DessousDepart))
 		{
 			SolStable += DeltaSeconds;
 		}
@@ -538,10 +663,17 @@ void AVoyageReel::Tick(float DeltaSeconds)
 		}
 		// On attend que tout ce qui est autour du depart soit charge en haute qualite
 		// (avec une limite de temps si le PC ou la connexion sont lents)
-		const float Progression = Tuiles.IsValid() ? Tuiles->GetLoadProgress() : 0.f;
-		if (SolStable > 2.f && (Progression >= 99.5f || (Progression >= 97.f && SolStable > 10.f) || SolStable > 45.f))
+		const float Avancement = Progression();
+		if (SolStable > 2.f && (Avancement >= 99.5f || (Avancement >= 97.f && SolStable > 10.f) || SolStable > 45.f))
 		{
-			PlacerVoitureAuDepart();
+			if (bDepartEtape)
+			{
+				PlacerVoitureAuDepart();
+			}
+			else
+			{
+				ReprendreApresRechargement();
+			}
 		}
 		else if (TempsEtat > 25.f && !bAvertiChargement)
 		{
@@ -727,7 +859,7 @@ void AVoyageReel::BloquerVoiture(bool bBloquer)
 			Corps->SetSimulatePhysics(false);
 		}
 		// La camera reste au-dessus du depart, tournee vers la route : le decor s'y charge en premier
-		V->SetActorLocationAndRotation(FVector(0.0, 0.0, 300.0), CapDepart);
+		V->SetActorLocationAndRotation(PointAttente + FVector(0.0, 0.0, 300.0), CapDepart);
 	}
 	else if (!Corps->IsSimulatingPhysics())
 	{
@@ -755,7 +887,8 @@ FString AVoyageReel::TexteObjectif() const
 	switch (Etat)
 	{
 	case EEtat::Chargement:
-		return FString::Printf(TEXT("%s\nChargement du monde reel... %.0f %%"), E.Nom, Tuiles.IsValid() ? Tuiles->GetLoadProgress() : 0.f);
+		return FString::Printf(TEXT("%s\nChargement du monde reel (rendu %s)... %.0f %%"), E.Nom,
+			bRenduPhoto ? TEXT("photo") : TEXT("propre"), Progression());
 	case EEtat::Transition:
 		return TEXT("En route vers l'etape suivante...");
 	case EEtat::Termine:
@@ -782,7 +915,7 @@ FString AVoyageReel::TexteObjectif() const
 	else if (Angle < -60.0)              { Direction = TEXT("a gauche"); }
 	else if (Angle < -20.0)              { Direction = TEXT("legerement a gauche"); }
 
-	return FString::Printf(TEXT("%s\nObjectif : %s\n%.1f km  -  %s"), E.Nom, E.Objectif, Km, Direction);
+	return FString::Printf(TEXT("%s\nObjectif : %s\n%.1f km  -  %s\n(T : changer de rendu)"), E.Nom, E.Objectif, Km, Direction);
 }
 
 void AVoyageReel::CreerAffichage()

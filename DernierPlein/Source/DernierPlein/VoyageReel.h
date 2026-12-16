@@ -65,8 +65,8 @@ private:
 
 	/** Position Unreal (approximative, sans le sol) d'un point GPS de l'etape en cours. */
 	FVector VersUnreal(double Lat, double Lon) const;
-	/** Cherche le sol sous une position (rayon vertical de 2 km). */
-	bool TrouverSol(const FVector& Autour, FVector& Sol) const;
+	/** Cherche le sol sous une position : de Dessus cm au-dessus jusqu'a Dessous cm en dessous. */
+	bool TrouverSol(const FVector& Autour, FVector& Sol, double Dessus = 200000.0, double Dessous = 200000.0) const;
 
 	APawn* Voiture() const;
 	void BloquerVoiture(bool bBloquer);

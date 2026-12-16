@@ -18,6 +18,7 @@
 #include "Engine/GameViewportClient.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/StaticMeshActor.h"
+#include "Engine/PostProcessVolume.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "GameFramework/Pawn.h"
@@ -100,6 +101,9 @@ namespace
 	constexpr double AuDessusDuSol = 120.0;
 	/** La balise (cylindre de 300 m centre sur sa position) est remontee pour poser sa base au sol. */
 	constexpr double MiHauteurBalise = 15000.0;
+	/** Recherche du sol au depart : le monde est centre a l'altitude du depart, le sol est donc proche de Z = 0. */
+	constexpr double DessusDepart = 12000.0;
+	constexpr double DessousDepart = 30000.0;
 
 	void Message(const FString& Texte, const FColor& Couleur, float Duree = 8.f)
 	{
@@ -240,6 +244,19 @@ void AVoyageReel::PreparerMonde()
 	{
 		Soleil = Monde->SpawnActor<ACesiumSunSky>(FVector::ZeroVector, FRotator::ZeroRotator);
 	}
+	if (APostProcessVolume* Rendu = Monde->SpawnActor<APostProcessVolume>(FVector::ZeroVector, FRotator::ZeroRotator))
+	{
+		// Les tuiles Google sont des photos : la lumiere y est deja. Lumen ne sert a rien et alourdit le PC.
+		Rendu->bUnbound = true;
+		FPostProcessSettings& R = Rendu->Settings;
+		R.bOverride_DynamicGlobalIlluminationMethod = true;
+		R.DynamicGlobalIlluminationMethod = EDynamicGlobalIlluminationMethod::None;
+		R.bOverride_ReflectionMethod = true;
+		R.ReflectionMethod = EReflectionMethod::ScreenSpace;
+		R.bOverride_MotionBlurAmount = true;
+		R.MotionBlurAmount = 0.25f;
+	}
+
 	if (Soleil.IsValid())
 	{
 		Soleil->TimeZone = 1.0;     // heure de Paris
@@ -317,7 +334,7 @@ void AVoyageReel::PlacerVoitureAuDepart()
 {
 	const FEtape& E = Etapes()[Etape];
 	FVector Sol;
-	if (!TrouverSol(FVector::ZeroVector, Sol))
+	if (!TrouverSol(FVector::ZeroVector, Sol, DessusDepart, DessousDepart))
 	{
 		return;
 	}
@@ -406,8 +423,16 @@ void AVoyageReel::SurveillerChute(float DeltaSeconds)
 	if ((TempsSansSol > 1.2f && bTombe) || bTropBas)
 	{
 		const int32 Index = FMath::Max(0, PositionsSures.Num() - 5);
-		const FTransform Retour = PositionsSures.IsValidIndex(Index) ? PositionsSures[Index] : FTransform(FVector(0.0, 0.0, 300.0));
+		FTransform Retour = PositionsSures.IsValidIndex(Index) ? PositionsSures[Index] : FTransform(FVector(0.0, 0.0, 300.0));
 		PositionsSures.SetNum(Index + 1);
+		// On repose la voiture sur le sol trouve sous ce point (au cas ou il etait en l'air)
+		FVector SolRetour;
+		if (TrouverSol(Retour.GetLocation(), SolRetour, 5000.0, 200000.0)
+			|| TrouverSol(FVector::ZeroVector, SolRetour, DessusDepart, DessousDepart))
+		{
+			Retour.SetLocation(SolRetour + FVector(0.0, 0.0, AuDessusDuSol));
+			PositionsSures.Last() = Retour;
+		}
 		V->SetActorTransform(Retour, false, nullptr, ETeleportType::TeleportPhysics);
 		Corps->SetPhysicsLinearVelocity(FVector::ZeroVector);
 		Corps->SetPhysicsAngularVelocityInDegrees(FVector::ZeroVector);
@@ -483,7 +508,7 @@ void AVoyageReel::Tick(float DeltaSeconds)
 		// La voiture attend au-dessus du depart (elle peut avoir ete remplacee par l'ecran de choix)
 		BloquerVoiture(true);
 		FVector Sol;
-		if (TrouverSol(FVector::ZeroVector, Sol))
+		if (TrouverSol(FVector::ZeroVector, Sol, DessusDepart, DessousDepart))
 		{
 			SolStable += DeltaSeconds;
 		}
@@ -603,7 +628,7 @@ FVector AVoyageReel::VersUnreal(double Lat, double Lon) const
 	return Georeference->TransformLongitudeLatitudeHeightPositionToUnreal(FVector(Lon, Lat, Etapes()[Etape].Hauteur));
 }
 
-bool AVoyageReel::TrouverSol(const FVector& Autour, FVector& Sol) const
+bool AVoyageReel::TrouverSol(const FVector& Autour, FVector& Sol, double Dessus, double Dessous) const
 {
 	FCollisionQueryParams Parametres(TEXT("SolReel"), false, this);
 	if (const APawn* V = Voiture())
@@ -617,8 +642,8 @@ bool AVoyageReel::TrouverSol(const FVector& Autour, FVector& Sol) const
 			Parametres.AddIgnoredActor(O.Acteur.Get());
 		}
 	}
-	const FVector Haut(Autour.X, Autour.Y, Autour.Z + 200000.0);
-	const FVector Bas(Autour.X, Autour.Y, Autour.Z - 200000.0);
+	const FVector Haut(Autour.X, Autour.Y, Autour.Z + Dessus);
+	const FVector Bas(Autour.X, Autour.Y, Autour.Z - Dessous);
 	FHitResult Impact;
 	if (GetWorld()->LineTraceSingleByChannel(Impact, Haut, Bas, ECC_Visibility, Parametres)
 		|| GetWorld()->LineTraceSingleByChannel(Impact, Haut, Bas, ECC_WorldStatic, Parametres))

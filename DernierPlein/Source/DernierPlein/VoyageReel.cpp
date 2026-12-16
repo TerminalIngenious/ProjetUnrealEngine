@@ -5,6 +5,8 @@
 #include "PartieSubsystem.h"
 #include "StationService.h"
 #include "Cesium3DTileset.h"
+#include "CesiumCamera.h"
+#include "CesiumCameraManager.h"
 #include "CesiumGeoreference.h"
 #include "CesiumSunSky.h"
 #include "Camera/PlayerCameraManager.h"
@@ -155,6 +157,14 @@ void AVoyageReel::EndPlay(const EEndPlayReason::Type EndPlayReason)
 		GetWorld()->GetGameViewport()->RemoveViewportWidgetContent(Affichage.ToSharedRef());
 	}
 	Affichage.Reset();
+	if (CameraAnticipation >= 0)
+	{
+		if (ACesiumCameraManager* Cameras = ACesiumCameraManager::GetDefaultCameraManager(this))
+		{
+			Cameras->RemoveCamera(CameraAnticipation);
+		}
+		CameraAnticipation = -1;
+	}
 	Super::EndPlay(EndPlayReason);
 }
 
@@ -222,7 +232,8 @@ void AVoyageReel::PreparerMonde()
 
 		// Plus net de pres (16 par defaut : plus le chiffre est bas, plus c'est detaille)
 		Tuiles->SetMaximumScreenSpaceError(6.0);
-		Tuiles->MaximumSimultaneousTileLoads = 32;
+		Tuiles->MaximumSimultaneousTileLoads = 48;
+		Tuiles->LoadingDescendantLimit = 40;
 		Tuiles->MaximumCachedBytes = 768ll * 1024 * 1024;
 		// Jamais de trou : on garde l'ancienne tuile tant que la nouvelle n'est pas chargee
 		Tuiles->ForbidHoles = true;
@@ -312,6 +323,10 @@ void AVoyageReel::CommencerEtape(int32 Index)
 		O.bStation = true;
 		Objets.Add(O);
 	}
+
+	CapDepart = VersUnreal(E.Regard.Lat, E.Regard.Lon).GetSafeNormal2D().Rotation();
+	CapDepart.Pitch = 0.f;
+	CapDepart.Roll = 0.f;
 
 	Objectif = VersUnreal(E.Arrivee.Lat, E.Arrivee.Lon);
 	Balise->SetVisibility(true);
@@ -516,8 +531,15 @@ void AVoyageReel::Tick(float DeltaSeconds)
 		{
 			SolStable = 0.f;
 		}
+		// Ecran noir tant que le decor n'est pas pret
+		if (PC && PC->PlayerCameraManager)
+		{
+			PC->PlayerCameraManager->SetManualCameraFade(1.f, FLinearColor::Black, false);
+		}
+		// On attend que tout ce qui est autour du depart soit charge en haute qualite
+		// (avec une limite de temps si le PC ou la connexion sont lents)
 		const float Progression = Tuiles.IsValid() ? Tuiles->GetLoadProgress() : 0.f;
-		if (SolStable > 2.f && (Progression > 95.f || SolStable > 6.f))
+		if (SolStable > 2.f && (Progression >= 99.5f || (Progression >= 97.f && SolStable > 10.f) || SolStable > 45.f))
 		{
 			PlacerVoitureAuDepart();
 		}
@@ -550,6 +572,37 @@ void AVoyageReel::Tick(float DeltaSeconds)
 	}
 
 	MettreAJourObjets();
+	MettreAJourAnticipation();
+}
+
+void AVoyageReel::MettreAJourAnticipation()
+{
+	ACesiumCameraManager* Cameras = ACesiumCameraManager::GetDefaultCameraManager(this);
+	const APawn* V = Voiture();
+	if (!Cameras || !V)
+	{
+		return;
+	}
+
+	// 250 m devant la voiture (dans le sens ou elle roule, ou vers la route au depart), a hauteur d'yeux
+	FRotator Cap = CapDepart;
+	if (Etat == EEtat::EnRoute)
+	{
+		const FVector Vitesse = V->GetVelocity();
+		Cap = Vitesse.Size2D() > 300.0 ? Vitesse.GetSafeNormal2D().Rotation() : V->GetActorRotation();
+		Cap.Pitch = 0.f;
+		Cap.Roll = 0.f;
+	}
+	const FVector Position = V->GetActorLocation() + Cap.Vector() * 25000.0 + FVector(0.0, 0.0, 300.0);
+	const FCesiumCamera Camera(FVector2D(1280.0, 720.0), Position, FRotator(-5.f, Cap.Yaw, 0.f), 90.0);
+	if (CameraAnticipation < 0)
+	{
+		CameraAnticipation = Cameras->AddCamera(Camera);
+	}
+	else
+	{
+		Cameras->UpdateCamera(CameraAnticipation, Camera);
+	}
 }
 
 // =============================================================================================
@@ -673,7 +726,8 @@ void AVoyageReel::BloquerVoiture(bool bBloquer)
 		{
 			Corps->SetSimulatePhysics(false);
 		}
-		V->SetActorLocation(FVector(0.0, 0.0, 300.0)); // la camera reste au-dessus du depart : le terrain s'y charge en premier
+		// La camera reste au-dessus du depart, tournee vers la route : le decor s'y charge en premier
+		V->SetActorLocationAndRotation(FVector(0.0, 0.0, 300.0), CapDepart);
 	}
 	else if (!Corps->IsSimulatingPhysics())
 	{

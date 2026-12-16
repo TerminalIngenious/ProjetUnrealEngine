@@ -61,6 +61,7 @@ private:
 	void MettreAJourObjets();
 	void Relever();
 	void SurveillerChute(float DeltaSeconds);
+	void MettreAJourAnticipation();
 	void CreerAffichage();
 
 	/** Position Unreal (approximative, sans le sol) d'un point GPS de l'etape en cours. */
@@ -93,6 +94,11 @@ private:
 	TArray<FTransform> PositionsSures;
 	float ProchainePositionSure = 0.f;
 	float TempsSansSol = 0.f;
+
+	/** Camera invisible placee devant la voiture : Cesium y charge le decor en avance. */
+	int32 CameraAnticipation = -1;
+	/** Direction de depart de l'etape (vers le point "Regard"). */
+	FRotator CapDepart = FRotator::ZeroRotator;
 
 	TSharedPtr<SWidget> Affichage;
 };

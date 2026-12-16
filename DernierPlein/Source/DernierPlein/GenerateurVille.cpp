@@ -402,7 +402,7 @@ void AGenerateurVille::BeginPlay()
 	PlacerJeu();
 	CreerAffichage();
 
-	Message(FString::Printf(TEXT("Ville : %d immeubles poses (%d modeles du pack trouves)"), NbImmeubles, NbModeles),
+	Message(FString::Printf(TEXT("Ville : %d immeubles a poser (%d modeles du pack trouves)"), APoser.Num(), NbModeles),
 		NbModeles > 0 ? FColor::Green : FColor::Red, 15.f);
 	if (NbModeles == 0)
 	{
@@ -972,17 +972,50 @@ void AGenerateurVille::ConstruireImmeubles()
 				const FRotator Rotation(0.f, Lacet, 0.f);
 				const FVector Decalage = Rotation.RotateVector(FVector(Mo.Centre.X, Mo.Centre.Y, 0.0));
 				const FVector Position = Monde(Rect.Centre, -Mo.Bas) - Decalage;
-				if (AActor* Immeuble = W->SpawnActor<AActor>(Mo.Classe, Position, Rotation, Parametres))
-				{
-					Immeubles.Add(Immeuble);
-					PositionsImmeubles.Add(Monde(Rect.Centre));
-					ImmeubleVisible.Add(true);
-					Poses.Add(Rect);
-					++NbImmeubles;
-				}
+				FAPoser Place;
+				Place.Classe = Mo.Classe;
+				Place.Position = Position;
+				Place.Rotation = Rotation;
+				Place.Centre = Monde(Rect.Centre);
+				APoser.Add(Place);
+				Poses.Add(Rect);
 				s += Largeur + Hasard.FRandRange(0.5, 2.5);
 			}
 		}
+	}
+
+	// Les plus proches du depart d'abord
+	const FVector Depart = Monde(Pos(Etoile));
+	APoser.Sort([Depart](const FAPoser& X, const FAPoser& Y)
+	{
+		return FVector::DistSquared2D(X.Centre, Depart) < FVector::DistSquared2D(Y.Centre, Depart);
+	});
+}
+
+void AGenerateurVille::PoserImmeubles()
+{
+	if (ProchainAPoser >= APoser.Num())
+	{
+		return;
+	}
+	// Quelques immeubles par image, dans un budget de temps : le jeu reste fluide pendant la construction
+	FActorSpawnParameters Parametres;
+	Parametres.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	const double Debut = FPlatformTime::Seconds();
+	while (ProchainAPoser < APoser.Num() && FPlatformTime::Seconds() - Debut < 0.006)
+	{
+		const FAPoser& Place = APoser[ProchainAPoser++];
+		if (AActor* Immeuble = GetWorld()->SpawnActor<AActor>(Place.Classe, Place.Position, Place.Rotation, Parametres))
+		{
+			Immeubles.Add(Immeuble);
+			PositionsImmeubles.Add(Place.Centre);
+			ImmeubleVisible.Add(true);
+			++NbImmeubles;
+		}
+	}
+	if (ProchainAPoser >= APoser.Num())
+	{
+		Message(FString::Printf(TEXT("Ville terminee : %d immeubles"), NbImmeubles), FColor::Green, 6.f);
 	}
 }
 
@@ -1303,6 +1336,7 @@ void AGenerateurVille::Tick(float DeltaSeconds)
 		}
 	}
 
+	PoserImmeubles();
 	MettreAJourVisibilite();
 }
 

@@ -77,6 +77,18 @@ private:
 
 	TMap<FString, TObjectPtr<UInstancedStaticMeshComponent>> Couches;
 
+	/** Immeubles a poser : places calculees au depart, poses petit a petit (pour ne pas figer le jeu). */
+	struct FAPoser
+	{
+		UClass* Classe = nullptr;
+		FVector Position = FVector::ZeroVector;
+		FRotator Rotation = FRotator::ZeroRotator;
+		FVector Centre = FVector::ZeroVector;
+	};
+	TArray<FAPoser> APoser;
+	int32 ProchainAPoser = 0;
+	void PoserImmeubles();
+
 	/** Immeubles poses (caches quand ils sont loin, pour la fluidite). */
 	TArray<TWeakObjectPtr<AActor>> Immeubles;
 	TArray<FVector> PositionsImmeubles;

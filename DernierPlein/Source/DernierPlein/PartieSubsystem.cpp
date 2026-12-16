@@ -5,6 +5,7 @@
 #include "GenerateurMonde.h"
 #include "Jerrican.h"
 #include "VoyageReel.h"
+#include "GenerateurVille.h"
 #include "ChaosVehicleMovementComponent.h"
 #include "Components/PrimitiveComponent.h"
 #include "Engine/Engine.h"
@@ -88,6 +89,20 @@ void UPartieSubsystem::OnWorldBeginPlay(UWorld& InWorld)
 {
 	Super::OnWorldBeginPlay(InWorld);
 	CreerInterface(InWorld);
+
+	// Sur la map DernierPlein_Paris : la grande ville facon Paris (pack City Sample Buildings)
+	if (UGameplayStatics::GetCurrentLevelName(&InWorld, true) == TEXT("DernierPlein_Paris"))
+	{
+		bool bDejaPresente = false;
+		for (TActorIterator<AGenerateurVille> It(&InWorld); It; ++It)
+		{
+			bDejaPresente = true;
+		}
+		if (!bDejaPresente)
+		{
+			InWorld.SpawnActor<AGenerateurVille>(AGenerateurVille::StaticClass(), FVector::ZeroVector, FRotator::ZeroRotator);
+		}
+	}
 
 	// Sur la map DernierPlein_France : le road trip dans la vraie France (Cesium)
 	if (UGameplayStatics::GetCurrentLevelName(&InWorld, true) == TEXT("DernierPlein_France"))

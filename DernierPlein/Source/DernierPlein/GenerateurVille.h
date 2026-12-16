@@ -1,0 +1,96 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "GameFramework/Actor.h"
+#include "GenerateurVille.generated.h"
+
+class SWidget;
+class UInstancedStaticMeshComponent;
+class UMaterialInstanceDynamic;
+class UMaterialInterface;
+class UStaticMesh;
+class UStaticMeshComponent;
+
+/**
+ * Une grande ville facon Paris, construite au lancement de la map DernierPlein_Paris.
+ *
+ *  - Plan inspire de Paris (environ 6 x 5 km) : place de l'Etoile, Champs-Elysees, Concorde, Rivoli,
+ *    grands boulevards, rive gauche, la Seine et ses ponts, le peripherique, La Defense.
+ *  - Immeubles : les batiments complets du pack City Sample Buildings (Content/CitySampleBuildings),
+ *    alignes le long des rues. Style classique en pierre au centre, tours modernes a La Defense.
+ *  - Arbres le long des grandes avenues, lampadaires, parcs, monuments (Arc de Triomphe, obelisque,
+ *    colonne de la Bastille, tour Eiffel), panneaux de direction aux carrefours.
+ *  - Partie : une suite d'objectifs a travers la ville (~15 min), stations et jerricans dans les rues.
+ */
+UCLASS()
+class DERNIERPLEIN_API AGenerateurVille : public AActor
+{
+	GENERATED_BODY()
+
+public:
+	AGenerateurVille();
+
+	virtual void BeginPlay() override;
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
+	virtual void Tick(float DeltaSeconds) override;
+
+private:
+	// --- Construction ---
+	void PreparerLumiere();
+	void ConstruireSol();
+	void ConstruireRoutes();
+	void ConstruireSeine();
+	void ConstruireParcs();
+	void ConstruireMonuments();
+	void ConstruireImmeubles();
+	void PlanterArbresEtLampadaires();
+	void PlacerPanneaux();
+	void PlacerJeu();
+	void CalculerItineraires();
+
+	// --- Partie ---
+	void ObjectifSuivant();
+	void MettreAJourVisibilite();
+	FString TexteObjectif() const;
+	void CreerAffichage();
+	FTransform DepartVers(int32 Noeud, int32 Vers) const;
+
+	// --- Outils ---
+	UMaterialInstanceDynamic* Materiau(const FLinearColor& Couleur);
+	UInstancedStaticMeshComponent* Couche(UStaticMesh* Mesh, const FLinearColor& Couleur, bool bCollision);
+	/** Ajoute un pave (dimensions en cm, centre en cm). */
+	void Pave(UInstancedStaticMeshComponent* Ism, const FVector& Centre, const FVector& Taille, float Lacet = 0.f, float Tangage = 0.f);
+	bool PointLibre(const FVector2D& P, double Marge, bool bAutoriserParc = false) const;
+
+	UPROPERTY()
+	TObjectPtr<UMaterialInterface> MateriauBase;
+	UPROPERTY()
+	TObjectPtr<UStaticMesh> Cube;
+	UPROPERTY()
+	TObjectPtr<UStaticMesh> Cylindre;
+	UPROPERTY()
+	TObjectPtr<UStaticMesh> Sphere;
+	UPROPERTY()
+	TObjectPtr<UStaticMesh> Cone;
+	UPROPERTY()
+	TObjectPtr<UStaticMeshComponent> Balise;
+
+	TMap<FString, TObjectPtr<UInstancedStaticMeshComponent>> Couches;
+
+	/** Immeubles poses (caches quand ils sont loin, pour la fluidite). */
+	TArray<TWeakObjectPtr<AActor>> Immeubles;
+	TArray<FVector> PositionsImmeubles;
+	TArray<bool> ImmeubleVisible;
+	float ProchaineVisibilite = 0.f;
+
+	/** Itineraires : pour chaque noeud, la distance (m) jusqu'a chaque autre noeud. */
+	TArray<TArray<double>> Distances;
+
+	int32 Objectif = 0;
+	bool bVoitureCreee = false;
+	bool bTermine = false;
+	int32 NbImmeubles = 0;
+	int32 NbModeles = 0;
+
+	TSharedPtr<SWidget> Affichage;
+};

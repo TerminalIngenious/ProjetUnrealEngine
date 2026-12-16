@@ -88,3 +88,4 @@ DernierPlein/Content/CityPark/
 
 # Plugin Cesium for Unreal (a telecharger par chacun, trop lourd pour Git)
 DernierPlein/Plugins/CesiumForUnreal/
+DernierPlein/cesium-request-cache.sqlite*

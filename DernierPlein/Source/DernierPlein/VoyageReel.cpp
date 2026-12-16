@@ -304,7 +304,7 @@ void AVoyageReel::CreerCouches()
 	else
 	{
 		// Relief reel, habille de la photo satellite (routes, parcs, places...)
-		if (ACesium3DTileset* Terrain = Ajouter(AssetTerrain, 4.0))
+		if (ACesium3DTileset* Terrain = Ajouter(AssetTerrain, 8.0))
 		{
 			UCesiumIonRasterOverlay* Satellite = NewObject<UCesiumIonRasterOverlay>(Terrain, TEXT("Satellite"));
 			Satellite->MaterialLayerKey = TEXT("Overlay0");
@@ -675,7 +675,7 @@ void AVoyageReel::Tick(float DeltaSeconds)
 				ReprendreApresRechargement();
 			}
 		}
-		else if (TempsEtat > 25.f && !bAvertiChargement)
+		else if (TempsEtat > 25.f && Avancement < 1.f && !bAvertiChargement) // rien du tout : probleme de connexion, pas juste de la lenteur
 		{
 			bAvertiChargement = true;
 			Message(TEXT("Le monde reel ne se charge pas : verifie Internet et la connexion a Cesium ion (panneau Cesium > Connect, puis Token)."),

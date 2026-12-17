@@ -559,15 +559,37 @@ namespace
 		TArray<FAssetData> Trouves;
 		Registre.Get().GetAssets(Filtre, Trouves);
 
-		TArray<UStaticMesh*> Morceaux;
-		FBox Boite(ForceInit);
+		TArray<UStaticMesh*> Tous;
+		FBox BoiteTotale(ForceInit);
 		for (const FAssetData& Donnee : Trouves)
 		{
 			if (UStaticMesh* Mesh = Cast<UStaticMesh>(Donnee.GetAsset()))
 			{
-				Morceaux.Add(Mesh);
-				Boite += Mesh->GetBoundingBox();
+				Tous.Add(Mesh);
+				BoiteTotale += Mesh->GetBoundingBox();
 			}
+		}
+		if (Tous.Num() == 0 || !BoiteTotale.IsValid)
+		{
+			return false;
+		}
+		// On ecarte les grandes plaques plates (sol, socle ou terrain livres avec certains modeles) :
+		// elles recouvriraient la route et bloqueraient la voiture
+		TArray<UStaticMesh*> Morceaux;
+		FBox Boite(ForceInit);
+		int32 Ecartes = 0;
+		const double GrandeTaille = FMath::Max(BoiteTotale.GetSize().X, BoiteTotale.GetSize().Y);
+		for (UStaticMesh* Mesh : Tous)
+		{
+			const FVector T = Mesh->GetBoundingBox().GetSize();
+			const double Horizontal = FMath::Max(T.X, T.Y);
+			if (Tous.Num() > 1 && T.Z < Horizontal * 0.05 && Horizontal > GrandeTaille * 0.5)
+			{
+				++Ecartes;
+				continue;
+			}
+			Morceaux.Add(Mesh);
+			Boite += Mesh->GetBoundingBox();
 		}
 		if (Morceaux.Num() == 0 || !Boite.IsValid || Boite.GetSize().Z <= 1.0)
 		{
@@ -596,7 +618,14 @@ namespace
 			Proprio->AddInstanceComponent(Piece);
 			Piece->SetWorldLocationAndRotation(Position, Rot);
 			Piece->SetWorldScale3D(FVector(Echelle));
-			Piece->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
+			// Pas de collision : les collisions des modeles importes sont imprevisibles (la voiture pourrait s'y coincer)
+			Piece->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		}
+		const FVector Final = Taille * Echelle / 100.0;
+		if (GEngine)
+		{
+			GEngine->AddOnScreenDebugMessage(-1, 20.f, FColor::Green, FString::Printf(TEXT("%s : %d morceaux (%d plaques ecartees), %.0f x %.0f x %.0f m"),
+				*FPaths::GetBaseFilename(Dossier), Morceaux.Num(), Ecartes, Final.X, Final.Y, Final.Z));
 		}
 		return true;
 	}
@@ -1052,7 +1081,7 @@ void AGenerateurVille::ConstruireMonuments()
 		FVector2D P, Axe;
 		Sortie(0, Etoile, 0.0, P, Axe);
 		const float LacetAxe = LacetDe(Axe);
-		if (PoserModele(this, TEXT("/Game/Monuments/ArcDeTriomphe"), Monde(C, 30.0), 50.0, LacetAxe, true))
+		if (PoserModele(this, TEXT("/Game/Monuments/ArcDeTriomphe"), Monde(C, 30.0), 50.0, LacetAxe, true, 60.0, 60.0))
 		{
 			Message(TEXT("Monument : Arc de Triomphe (modele 3D)"), FColor::Green, 6.f);
 		}

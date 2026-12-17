@@ -1,11 +1,43 @@
 Modeles City Sample Buildings (largeur x profondeur x hauteur, en m)
-BPP_CHC_Ref_A1_N1                                       40 x    40 x  1937   Paris
-BPP_CHE_Ref_A1_N1                                       55 x    42 x  1870   Paris
-BPP_CHF_Ref_A1_N1                                       26 x    28 x  1835   Paris
-BPP_NYAA_Ref_N1                                         31 x     7 x  1994   La Defense
-BPP_NYAB_Ref_N1                                         30 x     7 x  1980   Paris
-BPP_NYAC_Ref_N1                                         30 x     8 x  2000   La Defense
-BPP_NYAD_Ref_N1                                         30 x     8 x  1981   Paris
-BPP_NYAE_Ref_N1                                         30 x     8 x  1979   Paris
-BPP_NYAF_Ref_N1                                         30 x     8 x  1978   Paris
-BPP_SFJ_Ref_N1                                          44 x    59 x  1928   Paris
+BPP_CHA_Ref_N1                                          39 x    44 x   131   bas    500 cm   La Defense
+BPP_CHB_Ref_A1_N1                                       36 x    27 x   117   bas    375 cm   La Defense
+BPP_CHC_Ref_A1_N1                                       43 x    43 x   127   bas      0 cm   La Defense
+BPP_CHD_Ref_A1_N1                                       89 x   114 x    54   bas    800 cm   La Defense
+BPP_CHE_Ref_A1_N1                                       59 x    44 x   135   bas    399 cm   La Defense
+BPP_CHF_Ref_A1_N1                                       28 x    29 x   160   bas    549 cm   La Defense
+BPP_CHH_Ref_A1_N1                                       51 x    51 x   233   bas    325 cm   La Defense
+BPP_CHI_Ref_A1_N1                                       59 x    45 x    60   bas    350 cm   La Defense
+BPP_NYAA_Ref_N1                                         34 x     8 x    20   bas      0 cm   Paris
+BPP_NYAB_Ref_N1                                         34 x     8 x    21   bas      0 cm   Paris
+BPP_NYAC_Ref_N1                                         34 x     9 x    21   bas      3 cm   Paris
+BPP_NYAD_Ref_N1                                         34 x     9 x    20   bas      0 cm   Paris
+BPP_NYAE_Ref_N1                                         34 x     9 x    21   bas      0 cm   Paris
+BPP_NYAF_Ref_N1                                         34 x    11 x    24   bas     -0 cm   Paris
+BPP_NYG_Ref_N1                                          80 x    56 x   269   bas     25 cm   La Defense
+BPP_NYH_Ref_N1                                          42 x    26 x    49   bas     -0 cm   La Defense
+BPP_SFA_Ref_N1                                          37 x    99 x    42   bas   1275 cm   La Defense
+BPP_SFB_Ref_N1                                          88 x   119 x    94   bas    900 cm   La Defense
+BPP_SFC_Ref_N1                                          54 x    53 x   170   bas    550 cm   La Defense
+BPP_SFD_Ref_N1                                          74 x    65 x   257   bas    -11 cm   La Defense
+BPP_SFE_Ref_N1                                          57 x    55 x   168   bas      0 cm   La Defense
+BPP_SFJ_Ref_N1                                          46 x    61 x    74   bas      0 cm   La Defense
+BPP_Bldg_Hero_CHA_A01_N1                                41 x    87 x    33   bas    500 cm   Paris
+BPP_Bldg_Hero_CHC_BlockThreeBuilding_A01_N1            109 x   115 x   137   bas    474 cm   La Defense
+BPP_Bldg_Hero_CHH_N1                                    52 x    65 x   128   bas      0 cm   La Defense
+BPP_Bldg_Hero_Mid_CHG_Long_A01_N1                       31 x   215 x   110   bas      1 cm   La Defense
+BPP_Bldg_Hero_Low_SFD_Long_N1                          185 x    28 x    12   bas    548 cm   La Defense
+BPP_Bldg_Hero_Mid_SFA_Triangle_N1                       81 x    55 x    57   bas   1275 cm   La Defense
+BPP_Bldg_Hero_Mid_SFC_Triangle_N1                       58 x    73 x   109   bas      0 cm   La Defense
+BPP_Bldg_Hero_Mid_SFE_C01_N1                            78 x    54 x   236   bas   1100 cm   La Defense
+BPP_Bldg_Hero_SFB_N1                                   104 x   113 x   120   bas     -0 cm   La Defense
+BPP_Bldg_Hero_Mid_NYG_Modern_A01_N1                     58 x    67 x   152   bas     -0 cm   La Defense
+BPP_Bldg_Hero_Mid_NYG_Triangle_B01_N1                   36 x    50 x   130   bas    625 cm   La Defense
+BPP_Bldg_Hero_NYG_Modern_Square_A01_N1                  64 x    56 x    55   bas    600 cm   La Defense
+BPP_Bldg_Hero_Tower_CHC_A01_N1                          68 x    68 x   312   bas    492 cm   La Defense
+BPP_Bldg_Hero_Tower_CHC_CHD_Modern_A01_N1              127 x    76 x   334   bas    974 cm   La Defense
+BPP_Bldg_Hero_Tower_CHE_B01_N1                          63 x    69 x   281   bas    549 cm   La Defense
+BPP_Bldg_Hero_Tower_CHJ_A01_N1                          70 x    58 x   418   bas      0 cm   La Defense
+BPP_Bldg_Hero_Tower_CHJ_B01_N1                          70 x    58 x   364   bas    749 cm   La Defense
+BPP_Bldg_Hero_Tower_SFJ_A01_N1                          67 x    67 x   139   bas      0 cm   La Defense
+BPP_Hero_SFJ_C01_N1                                     83 x    83 x   196   bas   1248 cm   La Defense
+BPP_SFD_RoundSplitTower_N1                              45 x    93 x   127   bas    -11 cm   La Defense

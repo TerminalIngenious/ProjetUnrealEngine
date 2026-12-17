@@ -219,6 +219,46 @@ namespace
 		}
 	}
 
+	/** Ruelles : petits raccourcis entre deux rues (pas dans les itineraires, pas sur les panneaux). */
+	struct FRuelle
+	{
+		int32 RueA;
+		double SA;   // position sur la rue A (m depuis son debut)
+		int32 RueB;
+		double SB;
+	};
+	const FRuelle Ruelles[] = {
+		{ 2, 412.0, 6, 833.0 },
+		{ 2, 172.0, 6, 593.0 },
+		{ 2, 652.0, 6, 1073.0 },
+		{ 22, 112.0, 23, 652.0 },
+		{ 1, 688.0, 6, 353.0 },
+		{ 29, 556.0, 30, 1072.0 },
+		{ 22, 352.0, 23, 892.0 },
+		{ 29, 796.0, 30, 1312.0 },
+		{ 22, 712.0, 23, 1132.0 },
+		{ 1, 388.0, 5, 293.0 },
+		{ 18, 532.0, 23, 412.0 },
+		{ 29, 1096.0, 30, 1552.0 },
+		{ 18, 172.0, 23, 172.0 },
+		{ 3, 232.0, 7, 318.0 },
+		{ 1, 148.0, 5, 533.0 },
+		{ 16, 172.0, 27, 172.0 },
+		{ 13, 352.0, 19, 232.0 },
+		{ 3, 472.0, 7, 558.0 },
+	};
+	constexpr int32 NbRuelles = UE_ARRAY_COUNT(Ruelles);
+	constexpr double LargeurRuelle = 7.0;
+	/** Les ruelles comptent comme des "rues" d'indice 1000 + k dans DistanceAuxRues. */
+	constexpr int32 IndexRuelle = 1000;
+
+	void BoutsRuelle(int32 k, FVector2D& A, FVector2D& B)
+	{
+		FVector2D Dir;
+		Echantillonner(Ruelles[k].RueA, Ruelles[k].SA, A, Dir);
+		Echantillonner(Ruelles[k].RueB, Ruelles[k].SB, B, Dir);
+	}
+
 	float LacetDe(const FVector2D& Dir)
 	{
 		return static_cast<float>(FMath::RadiansToDegrees(FMath::Atan2(-Dir.Y, Dir.X)));
@@ -379,6 +419,16 @@ namespace
 			{
 				Min = FMath::Min(Min, DistanceSegment(P, T.Points[k], T.Points[k + 1]) - DemiL);
 			}
+		}
+		for (int32 k = 0; k < NbRuelles; ++k)
+		{
+			if (IndexRuelle + k == Exclue)
+			{
+				continue;
+			}
+			FVector2D A, B;
+			BoutsRuelle(k, A, B);
+			Min = FMath::Min(Min, DistanceSegment(P, A, B) - LargeurRuelle * 0.5);
 		}
 		return Min;
 	}
@@ -880,6 +930,32 @@ void AGenerateurVille::ConstruireRoutes()
 		}
 	}
 
+	// Ruelles pavees (raccourcis) : chaussee etroite, petits trottoirs
+	UInstancedStaticMeshComponent* Paves = Couche(Cube, FLinearColor(0.09f, 0.08f, 0.075f), true);
+	UInstancedStaticMeshComponent* PetitTrott = Couche(Cube, FLinearColor(0.38f, 0.36f, 0.33f), true);
+	for (int32 k = 0; k < NbRuelles; ++k)
+	{
+		FVector2D A, B;
+		BoutsRuelle(k, A, B);
+		const FVector2D Dir = (B - A).GetSafeNormal();
+		const FVector2D Gauche(-Dir.Y, Dir.X);
+		const double L = FVector2D::Distance(A, B);
+		Pave(Paves, Monde((A + B) * 0.5, -7.5), FVector(L * M, LargeurRuelle * M, 20.0), LacetDe(Dir));
+		for (double s = 0.0; s < L; s += 6.0)
+		{
+			const double Morceau = FMath::Min(6.0, L - s);
+			for (int32 Cote = -1; Cote <= 1; Cote += 2)
+			{
+				const FVector2D P = A + Dir * (s + Morceau * 0.5) + Gauche * (Cote * (LargeurRuelle * 0.5 + 1.25));
+				if (DistanceAuxRues(P, IndexRuelle + k) < 0.3 || DistanceAuxCarrefours(P) < 0.0)
+				{
+					continue;
+				}
+				Pave(PetitTrott, Monde(P, -5.0), FVector((Morceau + 0.3) * M, 2.5 * M, 40.0), LacetDe(Dir));
+			}
+		}
+	}
+
 	// Carrefours et ronds-points
 	for (int32 N = 0; N < NbNoeuds; ++N)
 	{
@@ -1069,12 +1145,14 @@ void AGenerateurVille::ConstruireImmeubles()
 		double Bas = 0.0;                     // bas de la boite par rapport a l'origine (cm)
 	};
 	TArray<FModele> Tous;
+	FString Fiche = TEXT("Modeles City Sample Buildings (largeur x profondeur x hauteur, en m)\n");
 
 	UWorld* W = GetWorld();
 	FActorSpawnParameters Parametres;
 	Parametres.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
 
-	// Mesure de chaque modele (pose une fois loin sous la carte, puis supprime)
+	// Mesure de chaque modele : pose une fois a l'origine, boite des seuls morceaux de batiment (meshes),
+	// en ignorant ce qui est loin du batiment (aides d'edition), puis supprime.
 	for (const TCHAR* Chemin : ModelesImmeubles)
 	{
 		const FString Nom = FPaths::GetBaseFilename(Chemin);
@@ -1082,27 +1160,53 @@ void AGenerateurVille::ConstruireImmeubles()
 		UClass* Classe = LoadClass<AActor>(nullptr, *Complet);
 		if (!Classe)
 		{
+			Fiche += FString::Printf(TEXT("%-52s introuvable\n"), *Nom);
 			continue;
 		}
-		AActor* Essai = W->SpawnActor<AActor>(Classe, FVector(0.0, 0.0, -200000.0), FRotator::ZeroRotator, Parametres);
+		AActor* Essai = W->SpawnActor<AActor>(Classe, FVector::ZeroVector, FRotator::ZeroRotator, Parametres);
 		if (!Essai)
 		{
+			Fiche += FString::Printf(TEXT("%-52s impossible a poser\n"), *Nom);
 			continue;
 		}
-		FVector Origine, Etendue;
-		Essai->GetActorBounds(false, Origine, Etendue, true);
-		const FVector Racine = Essai->GetActorLocation();
-		Essai->Destroy();
-		if (Etendue.X < 300.0 || Etendue.Y < 300.0 || Etendue.Z < 300.0)
+		FBox Boite(ForceInit);
+		int32 NbMorceaux = 0;
+		TArray<UStaticMeshComponent*> Meshes;
+		Essai->GetComponents(Meshes);
+		for (UStaticMeshComponent* Mesh : Meshes)
 		{
-			continue; // vide ou trop petit
+			if (!Mesh->GetStaticMesh())
+			{
+				continue;
+			}
+			if (const UInstancedStaticMeshComponent* Ism = Cast<UInstancedStaticMeshComponent>(Mesh))
+			{
+				if (Ism->GetInstanceCount() == 0)
+				{
+					continue;
+				}
+			}
+			Mesh->UpdateBounds();
+			const FBox B = Mesh->Bounds.GetBox();
+			if (!B.IsValid || B.GetCenter().Size() > 30000.0 || B.GetSize().GetMax() > 40000.0)
+			{
+				continue; // loin ou demesure : pas un morceau du batiment
+			}
+			Boite += B;
+			++NbMorceaux;
+		}
+		Essai->Destroy();
+		if (!Boite.IsValid || Boite.GetSize().X < 300.0 || Boite.GetSize().Y < 300.0 || Boite.GetSize().Z < 300.0)
+		{
+			Fiche += FString::Printf(TEXT("%-52s vide ou trop petit (%d morceaux)\n"), *Nom, NbMorceaux);
+			continue;
 		}
 		FModele Modele;
 		Modele.Nom = Nom;
 		Modele.Classe = Classe;
-		Modele.Centre = Origine - Racine;
-		Modele.Taille = Etendue * 2.0 / M;
-		Modele.Bas = Origine.Z - Etendue.Z - Racine.Z;
+		Modele.Centre = Boite.GetCenter();
+		Modele.Taille = Boite.GetSize() / M;
+		Modele.Bas = Boite.Min.Z;
 		Tous.Add(Modele);
 	}
 	NbModeles = Tous.Num();
@@ -1133,20 +1237,13 @@ void AGenerateurVille::ConstruireImmeubles()
 		Defense = Tous;
 	}
 
-	// Fiche des modeles (a envoyer pour regler la ville) : Releves dans le dossier du projet
+	// Fiche des modeles, dans le dossier du projet (ModelesVille.txt)
+	for (const FModele& Mo : Tous)
 	{
-		FString Fiche = TEXT("Modeles City Sample Buildings (largeur x profondeur x hauteur, en m)\n");
-		for (const FModele& Mo : Tous)
-		{
-			Fiche += FString::Printf(TEXT("%-52s %5.0f x %5.0f x %5.0f   %s\n"), *Mo.Nom, Mo.Taille.X, Mo.Taille.Y, Mo.Taille.Z,
-				Paris.ContainsByPredicate([&Mo](const FModele& X) { return X.Nom == Mo.Nom; }) ? TEXT("Paris") : TEXT("La Defense"));
-		}
-		FFileHelper::SaveStringToFile(Fiche, *(FPaths::ProjectDir() / TEXT("ModelesVille.txt")));
+		Fiche += FString::Printf(TEXT("%-52s %5.0f x %5.0f x %5.0f   bas %6.0f cm   %s\n"), *Mo.Nom, Mo.Taille.X, Mo.Taille.Y, Mo.Taille.Z, Mo.Bas,
+			Paris.ContainsByPredicate([&Mo](const FModele& X) { return X.Nom == Mo.Nom; }) ? TEXT("Paris") : TEXT("La Defense"));
 	}
-	if (Paris.Num() == 0)
-	{
-		return;
-	}
+	FFileHelper::SaveStringToFile(Fiche, *(FPaths::ProjectDir() / TEXT("ModelesVille.txt")));
 
 	// Tirage "en sac" : tous les modeles passent avant qu'un meme modele revienne, jamais deux fois de suite
 	FRandomStream Hasard(1871);
@@ -1176,94 +1273,252 @@ void AGenerateurVille::ConstruireImmeubles()
 	TArray<int32> SacParis, SacDefense;
 	int32 DernierParis = -1, DernierDefense = -1;
 
+	// Rectangles deja occupes, ranges par cases de 100 m pour aller vite
 	TArray<FRect> Poses;
-	const TArray<FRue>& Liste = Rues();
+	TMap<FIntPoint, TArray<int32>> Cases;
+	auto CaseDe = [](const FVector2D& P) { return FIntPoint(FMath::FloorToInt(P.X / 100.0), FMath::FloorToInt(P.Y / 100.0)); };
+	auto Chevauche = [&](const FRect& R) -> bool
+	{
+		const FIntPoint C = CaseDe(R.Centre);
+		for (int32 dx = -1; dx <= 1; ++dx)
+		{
+			for (int32 dy = -1; dy <= 1; ++dy)
+			{
+				if (const TArray<int32>* Liste = Cases.Find(C + FIntPoint(dx, dy)))
+				{
+					for (int32 i : *Liste)
+					{
+						if (R.Chevauche(Poses[i]))
+						{
+							return true;
+						}
+					}
+				}
+			}
+		}
+		return false;
+	};
+	auto Ajouter = [&](const FRect& R)
+	{
+		Cases.FindOrAdd(CaseDe(R.Centre)).Add(Poses.Add(R));
+	};
+	auto RectLibre = [&](const FRect& R, double Marge, int32 Precision = 4) -> bool
+	{
+		for (int32 i = 0; i <= Precision; ++i)
+		{
+			for (int32 j = 0; j <= Precision; ++j)
+			{
+				const FVector2D P = R.Centre + R.Axe * (R.DemiL * (2.0 * i / Precision - 1.0)) + R.Normale() * (R.DemiP * (2.0 * j / Precision - 1.0));
+				if (!PointLibre(P, Marge))
+				{
+					return false;
+				}
+			}
+		}
+		return !Chevauche(R);
+	};
 
+	// --- 1. Facades des immeubles du pack, le long des rues et des ruelles ---
+	struct FVoie
+	{
+		int32 Rue = -1;        // rue principale (ou -1 pour une ruelle)
+		int32 Ruelle = -1;
+		double Largeur = 0.0;
+		double Longueur = 0.0;
+		double Debut = 0.0;
+		double Fin = 0.0;
+	};
+	TArray<FVoie> Voies;
+	const TArray<FRue>& Liste = Rues();
 	for (int32 Index = 0; Index < Liste.Num(); ++Index)
 	{
-		const FRue& R = Liste[Index];
-		const double Debut = RayonCarrefour(R.A) + Trottoir + 4.0;
-		const double Fin = LongueurRue(Index) - RayonCarrefour(R.B) - Trottoir - 4.0;
-
-		for (int32 Cote = -1; Cote <= 1; Cote += 2)
+		FVoie Voie;
+		Voie.Rue = Index;
+		Voie.Largeur = Liste[Index].Largeur;
+		Voie.Longueur = LongueurRue(Index);
+		Voie.Debut = RayonCarrefour(Liste[Index].A) + Trottoir + 4.0;
+		Voie.Fin = Voie.Longueur - RayonCarrefour(Liste[Index].B) - Trottoir - 4.0;
+		Voies.Add(Voie);
+	}
+	for (int32 k = 0; k < NbRuelles; ++k)
+	{
+		FVector2D A, B;
+		BoutsRuelle(k, A, B);
+		FVoie Voie;
+		Voie.Ruelle = k;
+		Voie.Largeur = LargeurRuelle - 2.5; // petits trottoirs : les immeubles sont plus pres
+		Voie.Longueur = FVector2D::Distance(A, B);
+		Voie.Debut = Liste[Ruelles[k].RueA].Largeur * 0.5 + Trottoir + 3.0;
+		Voie.Fin = Voie.Longueur - Liste[Ruelles[k].RueB].Largeur * 0.5 - Trottoir - 3.0;
+		Voies.Add(Voie);
+	}
+	auto Suivre = [](const FVoie& Voie, double s, FVector2D& P, FVector2D& Dir)
+	{
+		if (Voie.Rue >= 0)
 		{
-			double s = Debut;
-			while (s < Fin)
+			Echantillonner(Voie.Rue, s, P, Dir);
+			return;
+		}
+		FVector2D A, B;
+		BoutsRuelle(Voie.Ruelle, A, B);
+		Dir = (B - A).GetSafeNormal();
+		P = A + Dir * s;
+	};
+
+	if (Paris.Num() > 0)
+	{
+		for (const FVoie& Voie : Voies)
+		{
+			for (int32 Cote = -1; Cote <= 1; Cote += 2)
 			{
-				FVector2D Ici, DirIci;
-				Echantillonner(Index, s, Ici, DirIci);
-				const FVector2D GaucheIci(-DirIci.Y, DirIci.X);
-				const bool bDefense = Ici.X < -2350.0 && Ici.Y > 900.0;
-				// Des immeubles dans Paris (a l'interieur du peripherique) et a La Defense, pas au-dela
-				if (!bDefense && !DansLaVille(Ici + GaucheIci * (Cote * (R.Largeur * 0.5 + 20.0))))
+				double s = Voie.Debut;
+				while (s < Voie.Fin)
 				{
-					s += 10.0;
-					continue;
-				}
-				const FModele& Mo = bDefense ? Tirer(Defense, SacDefense, DernierDefense) : Tirer(Paris, SacParis, DernierParis);
-
-				// Orientation : la facade la plus longue cote rue
-				const bool bTourner = Mo.Taille.Y > Mo.Taille.X;
-				const double Largeur = bTourner ? Mo.Taille.Y : Mo.Taille.X;
-				const double Profondeur = bTourner ? Mo.Taille.X : Mo.Taille.Y;
-				if (s + Largeur > Fin)
-				{
-					s += 6.0;
-					continue;
-				}
-
-				// Le rectangle de l'immeuble, aligne sur la rue au milieu de sa facade (la rue peut tourner)
-				FVector2D Milieu, Dir;
-				Echantillonner(Index, s + Largeur * 0.5, Milieu, Dir);
-				const FVector2D Gauche(-Dir.Y, Dir.X);
-				FRect Rect;
-				Rect.Axe = Dir;
-				Rect.DemiL = Largeur * 0.5;
-				Rect.DemiP = Profondeur * 0.5;
-				Rect.Centre = Milieu + Gauche * (Cote * (R.Largeur * 0.5 + Trottoir + 1.0 + Profondeur * 0.5));
-
-				// Tout le rectangle doit etre libre (echantillonne en grille)
-				bool bLibre = true;
-				for (int32 i = 0; i <= 4 && bLibre; ++i)
-				{
-					for (int32 j = 0; j <= 4 && bLibre; ++j)
+					FVector2D Ici, DirIci;
+					Suivre(Voie, s, Ici, DirIci);
+					const FVector2D GaucheIci(-DirIci.Y, DirIci.X);
+					const bool bDefense = Ici.X < -2350.0 && Ici.Y > 900.0;
+					// Des immeubles dans Paris (a l'interieur du peripherique) et a La Defense, pas au-dela
+					if (!bDefense && !DansLaVille(Ici + GaucheIci * (Cote * (Voie.Largeur * 0.5 + 20.0))))
 					{
-						const FVector2D P = Rect.Centre + Rect.Axe * (Rect.DemiL * (i / 2.0 - 1.0)) + Rect.Normale() * (Rect.DemiP * (j / 2.0 - 1.0));
-						bLibre = PointLibre(P, 0.5);
+						s += 10.0;
+						continue;
+					}
+
+					// Jusqu'a 4 modeles essayes a cet endroit avant d'avancer
+					bool bPose = false;
+					for (int32 Essai = 0; Essai < 4 && !bPose; ++Essai)
+					{
+						const FModele& Mo = bDefense ? Tirer(Defense, SacDefense, DernierDefense) : Tirer(Paris, SacParis, DernierParis);
+						const bool bTourner = Mo.Taille.Y > Mo.Taille.X; // la facade la plus longue cote rue
+						const double Largeur = bTourner ? Mo.Taille.Y : Mo.Taille.X;
+						const double Profondeur = bTourner ? Mo.Taille.X : Mo.Taille.Y;
+						if (s + Largeur > Voie.Fin)
+						{
+							continue;
+						}
+						FVector2D Milieu, Dir;
+						Suivre(Voie, s + Largeur * 0.5, Milieu, Dir);
+						const FVector2D Gauche(-Dir.Y, Dir.X);
+						FRect Rect;
+						Rect.Axe = Dir;
+						Rect.DemiL = Largeur * 0.5;
+						Rect.DemiP = Profondeur * 0.5;
+						Rect.Centre = Milieu + Gauche * (Cote * (Voie.Largeur * 0.5 + Trottoir + 0.5 + Profondeur * 0.5));
+						if (!RectLibre(Rect, 0.3))
+						{
+							continue;
+						}
+
+						// Pose : la boite du modele est centree sur le rectangle, le bas au niveau de la rue (enfonce de 30 cm)
+						const float Lacet = LacetDe(Dir) + (bTourner ? 90.f : 0.f) + (Cote > 0 ? 180.f : 0.f);
+						const FRotator Rotation(0.f, Lacet, 0.f);
+						const FVector Decalage = Rotation.RotateVector(FVector(Mo.Centre.X, Mo.Centre.Y, 0.0));
+						FAPoser Place;
+						Place.Classe = Mo.Classe;
+						Place.Position = Monde(Rect.Centre, -Mo.Bas - 30.0) - Decalage;
+						Place.Rotation = Rotation;
+						Place.Centre = Monde(Rect.Centre);
+						APoser.Add(Place);
+						Ajouter(Rect);
+						s += Largeur + Hasard.FRandRange(0.3, 1.2);
+						bPose = true;
+					}
+					if (!bPose)
+					{
+						s += 4.0;
 					}
 				}
-				for (const FRect& Autre : Poses)
-				{
-					if (!bLibre)
-					{
-						break;
-					}
-					bLibre = !Rect.Chevauche(Autre);
-				}
-				if (!bLibre)
-				{
-					s += 6.0;
-					continue;
-				}
-
-				// Pose : la boite du modele est centree sur le rectangle, le bas au sol
-				const float Lacet = LacetDe(Dir) + (bTourner ? 90.f : 0.f) + (Cote > 0 ? 180.f : 0.f);
-				const FRotator Rotation(0.f, Lacet, 0.f);
-				const FVector Decalage = Rotation.RotateVector(FVector(Mo.Centre.X, Mo.Centre.Y, 0.0));
-				FAPoser Place;
-				Place.Classe = Mo.Classe;
-				// Hauteur : l'origine des batiments du pack est au niveau de la rue. Certains ont des parties sous la rue
-				// (fondations) : on ne s'en sert donc pas pour les poser, sinon ils flottent. Legerement enfonces (30 cm).
-				const double Z = (Mo.Bas < 0.0 ? 0.0 : -Mo.Bas) - 30.0;
-				Place.Position = Monde(Rect.Centre, Z) - Decalage;
-				Place.Rotation = Rotation;
-				Place.Centre = Monde(Rect.Centre);
-				APoser.Add(Place);
-				Poses.Add(Rect);
-				s += Largeur + Hasard.FRandRange(0.5, 2.5);
 			}
 		}
 	}
+
+	// --- 2. Remplissage : des blocs d'immeubles simples partout ou il reste de la place (arriere des facades,
+	//        coeurs d'ilots, banlieue au-dela du peripherique), pour qu'il n'y ait plus de terrain vide ---
+	const FLinearColor Pierres[] = {
+		FLinearColor(0.58f, 0.52f, 0.42f), FLinearColor(0.64f, 0.58f, 0.47f), FLinearColor(0.52f, 0.47f, 0.39f),
+		FLinearColor(0.70f, 0.66f, 0.57f), FLinearColor(0.47f, 0.43f, 0.37f),
+	};
+	const FLinearColor Banlieue[] = {
+		FLinearColor(0.62f, 0.60f, 0.56f), FLinearColor(0.45f, 0.30f, 0.24f), FLinearColor(0.70f, 0.68f, 0.62f),
+		FLinearColor(0.38f, 0.38f, 0.40f),
+	};
+	const FLinearColor Zinc(0.33f, 0.36f, 0.40f);   // toits en zinc parisiens
+	const FLinearColor Vitre(0.18f, 0.24f, 0.30f);  // tours de La Defense
+	int32 NbBlocs = 0;
+	const double Pas = 40.0;
+	for (double X = -4400.0; X <= 4400.0; X += Pas)
+	{
+		for (double Y = -3400.0; Y <= 3400.0; Y += Pas)
+		{
+			const FVector2D Centre(X + Hasard.FRandRange(-6.0, 6.0), Y + Hasard.FRandRange(-6.0, 6.0));
+			const double DistRue = DistanceAuxRues(Centre);
+			if (DistRue < 22.0)
+			{
+				continue; // trop pres d'une rue : rien, ou deja une facade
+			}
+			const bool bDedans = DansLaVille(Centre);
+			const bool bDefense = Centre.X < -2350.0 && Centre.Y > 900.0 && !bDedans;
+
+			// Aligne sur la rue la plus proche (approximation : direction de la rue au point le plus proche)
+			FVector2D Axe(1.0, 0.0);
+			{
+				double Meilleur = TNumericLimits<double>::Max();
+				for (int32 i = 0; i < Liste.Num(); ++i)
+				{
+					const FTrace& T = Traces()[i];
+					for (int32 k = 0; k + 1 < T.Points.Num(); k += 3)
+					{
+						const double D = FVector2D::DistSquared(Centre, T.Points[k]);
+						if (D < Meilleur)
+						{
+							Meilleur = D;
+							Axe = (T.Points[k + 1] - T.Points[k]).GetSafeNormal();
+						}
+					}
+				}
+			}
+
+			FRect Rect;
+			Rect.Centre = Centre;
+			Rect.Axe = Axe;
+			Rect.DemiL = Hasard.FRandRange(15.0, 19.0);
+			Rect.DemiP = Hasard.FRandRange(15.0, 19.0);
+			if (!RectLibre(Rect, 4.0, 2))
+			{
+				continue;
+			}
+			Ajouter(Rect);
+			++NbBlocs;
+
+			double Hauteur;
+			FLinearColor Couleur;
+			FLinearColor Toit = Zinc;
+			if (bDefense)
+			{
+				Hauteur = Hasard.FRandRange(50.0, 140.0);
+				Couleur = Vitre;
+				Toit = FLinearColor(0.25f, 0.27f, 0.30f);
+			}
+			else if (bDedans)
+			{
+				Hauteur = Hasard.FRandRange(18.0, 27.0);
+				Couleur = Pierres[Hasard.RandRange(0, static_cast<int32>(UE_ARRAY_COUNT(Pierres)) - 1)];
+			}
+			else
+			{
+				Hauteur = Hasard.FRandRange(9.0, 24.0);
+				Couleur = Banlieue[Hasard.RandRange(0, static_cast<int32>(UE_ARRAY_COUNT(Banlieue)) - 1)];
+				Toit = FLinearColor(0.30f, 0.22f, 0.18f);
+			}
+			// Collision seulement la ou la voiture peut arriver (pres des rues)
+			const bool bCollision = DistRue < 80.0;
+			const float Lacet = LacetDe(Axe);
+			Pave(Couche(Cube, Couleur, bCollision), Monde(Centre, Hauteur * 0.5 * M - 20.0), FVector(Rect.DemiL * 2.0 * M, Rect.DemiP * 2.0 * M, Hauteur * M), Lacet);
+			Pave(Couche(Cube, Toit, false), Monde(Centre, Hauteur * M + 60.0), FVector((Rect.DemiL * 2.0 - 2.0) * M, (Rect.DemiP * 2.0 - 2.0) * M, 160.0), Lacet);
+		}
+	}
+	Message(FString::Printf(TEXT("Ville : %d blocs de remplissage"), NbBlocs), FColor::Green, 10.f);
 
 	// Les plus proches du depart d'abord
 	const FVector Depart = Monde(Pos(Etoile));

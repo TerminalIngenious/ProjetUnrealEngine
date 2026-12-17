@@ -483,9 +483,31 @@ namespace
 		return Pos(LaDefense) - Dir * (RayonCarrefour(LaDefense) + 80.0);
 	}
 
+	/** Emprise rectangulaire d'un monument (m) ; Cap = direction du grand cote, en degres (0 = est, 90 = nord). */
+	struct FZone
+	{
+		FVector2D Centre;
+		double Long;
+		double Larg;
+		double Cap;
+
+		FVector2D Axe() const { return FVector2D(FMath::Cos(FMath::DegreesToRadians(Cap)), FMath::Sin(FMath::DegreesToRadians(Cap))); }
+		bool Contient(const FVector2D& P, double Marge) const
+		{
+			const FVector2D D = P - Centre;
+			const FVector2D A = Axe();
+			return FMath::Abs(FVector2D::DotProduct(D, A)) < Long * 0.5 + Marge
+				&& FMath::Abs(FVector2D::DotProduct(D, FVector2D(-A.Y, A.X))) < Larg * 0.5 + Marge;
+		}
+	};
+	// Places calculees pour ne toucher ni rue, ni ruelle, ni Seine, ni parc
+	const FZone ZoneNotreDame = { { 846.4, -105.0 }, 128.0, 48.0, 70.0 };   // pres de Saint-Michel, au bord de la Seine
+	const FZone ZoneLouvre = { { 744.3, 461.1 }, 420.0, 170.0, 0.0 };       // entre la rue de Rivoli et la Seine
+
 	bool PresDUnMonument(const FVector2D& P)
 	{
-		return FVector2D::Distance(P, PiedTourEiffel()) < 75.0 || FVector2D::Distance(P, CentreGrandeArche()) < 95.0;
+		return FVector2D::Distance(P, PiedTourEiffel()) < 75.0 || FVector2D::Distance(P, CentreGrandeArche()) < 95.0
+			|| ZoneNotreDame.Contient(P, 6.0) || ZoneLouvre.Contient(P, 6.0);
 	}
 
 	FVector Monde(const FVector2D& P, double Z = 0.0)
@@ -526,7 +548,8 @@ namespace
 	 * du modele est mis en travers de la direction Lacet (pour un arc : on passe dessous dans l'axe de l'avenue).
 	 * Renvoie faux si le dossier est vide ou absent.
 	 */
-	bool PoserModele(AActor* Proprio, const FString& Dossier, const FVector& Centre, double Hauteur, float Lacet, bool bAxeLongPerpendiculaire)
+	bool PoserModele(AActor* Proprio, const FString& Dossier, const FVector& Centre, double Hauteur, float Lacet, bool bAxeLongPerpendiculaire,
+		double MaxLong = 1.0e9, double MaxLarg = 1.0e9)
 	{
 		FAssetRegistryModule& Registre = FModuleManager::LoadModuleChecked<FAssetRegistryModule>(TEXT("AssetRegistry"));
 		FARFilter Filtre;
@@ -552,7 +575,10 @@ namespace
 		}
 
 		const FVector Taille = Boite.GetSize();
-		const double Echelle = Hauteur * 100.0 / Taille.Z;
+		// A la hauteur voulue, mais sans deborder de l'emprise prevue (MaxLong x MaxLarg, en m)
+		const double Echelle = FMath::Min3(Hauteur * 100.0 / Taille.Z,
+			MaxLong * 100.0 / FMath::Max(FMath::Max(Taille.X, Taille.Y), 1.0),
+			MaxLarg * 100.0 / FMath::Max(FMath::Min(Taille.X, Taille.Y), 1.0));
 		const bool bLongEnX = Taille.X >= Taille.Y;
 		// On veut le cote long en travers de la direction : il doit etre sur l'axe Y local apres rotation
 		const float Rotation = Lacet + ((bAxeLongPerpendiculaire == bLongEnX) ? 90.f : 0.f);
@@ -1073,6 +1099,56 @@ void AGenerateurVille::ConstruireMonuments()
 		}
 	}
 
+	// Notre-Dame de Paris
+	{
+		const FZone& Z = ZoneNotreDame;
+		const float Lacet = LacetDe(Z.Axe());
+		if (PoserModele(this, TEXT("/Game/Monuments/NotreDame"), Monde(Z.Centre), 69.0, Lacet, false, Z.Long, Z.Larg))
+		{
+			Message(TEXT("Monument : Notre-Dame (modele 3D)"), FColor::Green, 6.f);
+		}
+		else
+		{
+			// En blocs : la nef, les deux tours a l'ouest, le choeur arrondi et la fleche
+			const FVector2D A = Z.Axe(), N(-A.Y, A.X);
+			Pave(PierreCube, Monde(Z.Centre + A * 8.0, 17.0 * M), FVector(96.0 * M, 36.0 * M, 34.0 * M), Lacet);
+			for (int32 S = -1; S <= 1; S += 2)
+			{
+				Pave(PierreCube, Monde(Z.Centre - A * 50.0 + N * (S * 12.0), 34.5 * M), FVector(16.0 * M, 15.0 * M, 69.0 * M), Lacet);
+			}
+			Pave(PierreCyl, Monde(Z.Centre + A * 56.0, 15.0 * M), FVector(36.0 * M, 36.0 * M, 30.0 * M));
+			Pave(Or, Monde(Z.Centre + A * 10.0, 50.0 * M), FVector(6.0 * M, 6.0 * M, 32.0 * M));
+		}
+	}
+
+	// Le Louvre
+	{
+		const FZone& Z = ZoneLouvre;
+		const float Lacet = LacetDe(Z.Axe());
+		if (PoserModele(this, TEXT("/Game/Monuments/Louvre"), Monde(Z.Centre), 30.0, Lacet, false, Z.Long, Z.Larg))
+		{
+			Message(TEXT("Monument : Louvre (modele 3D)"), FColor::Green, 6.f);
+		}
+		else
+		{
+			// En blocs : palais en U ouvert vers les Tuileries, toits en zinc, et la pyramide de verre
+			UInstancedStaticMeshComponent* Zinc = Couche(Cube, FLinearColor(0.33f, 0.36f, 0.40f), false);
+			UInstancedStaticMeshComponent* Pyramide = Couche(Cone, FLinearColor(0.35f, 0.45f, 0.52f), true);
+			const FVector2D A = Z.Axe(), N(-A.Y, A.X);
+			const double Aile = 26.0, H = 24.0;
+			for (int32 S = -1; S <= 1; S += 2)
+			{
+				const FVector2D C = Z.Centre + N * (S * (Z.Larg - Aile) * 0.5);
+				Pave(PierreCube, Monde(C, H * 0.5 * M), FVector(Z.Long * M, Aile * M, H * M), Lacet);
+				Pave(Zinc, Monde(C, (H + 3.0) * M), FVector((Z.Long - 2.0) * M, (Aile - 6.0) * M, 6.0 * M), Lacet);
+			}
+			const FVector2D Est = Z.Centre + A * ((Z.Long - Aile) * 0.5);
+			Pave(PierreCube, Monde(Est, H * 0.5 * M), FVector(Aile * M, Z.Larg * M, H * M), Lacet);
+			Pave(Zinc, Monde(Est, (H + 3.0) * M), FVector((Aile - 6.0) * M, (Z.Larg - 2.0) * M, 6.0 * M), Lacet);
+			Pave(Pyramide, Monde(Z.Centre - A * (Z.Long * 0.25), 10.5 * M), FVector(35.0 * M, 35.0 * M, 21.0 * M), Lacet + 45.f);
+		}
+	}
+
 	// Obelisque de la Concorde
 	{
 		const FVector2D C = Pos(Concorde);
@@ -1092,7 +1168,7 @@ void AGenerateurVille::ConstruireMonuments()
 	// Tour Eiffel (silhouette : 4 piliers inclines, 2 plateformes, le fut et l'antenne), ~200 m
 	{
 		const FVector2D C = PiedTourEiffel();
-		if (PoserModele(this, TEXT("/Game/Monuments/TourEiffel"), Monde(C), 270.0, 0.f, false))
+		if (PoserModele(this, TEXT("/Game/Monuments/TourEiffel"), Monde(C), 270.0, 0.f, false, 105.0, 105.0))
 		{
 			Message(TEXT("Monument : tour Eiffel (modele 3D)"), FColor::Green, 6.f);
 			return;

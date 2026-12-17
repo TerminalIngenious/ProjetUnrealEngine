@@ -1,5 +1,7 @@
 #include "PartieSubsystem.h"
 
+#include "AssetRegistry/AssetRegistryModule.h"
+
 #include "Carrosserie.h"
 #include "FuelSubsystem.h"
 #include "GenerateurMonde.h"
@@ -58,6 +60,20 @@ namespace
 	};
 	constexpr int32 NbVoitures = UE_ARRAY_COUNT(Voitures);
 
+	/** Modeles des monuments (credites seulement s'ils sont importes dans le projet). */
+	struct FCreditMonument
+	{
+		const TCHAR* Dossier;
+		const TCHAR* Credit;
+	};
+	const FCreditMonument CreditsMonuments[] = {
+		{ TEXT("/Game/Monuments/TourEiffel"), TEXT("\"FREE La Tour Eiffel\" par SDC PERFORMANCE (Sketchfab), CC BY 4.0") },
+		{ TEXT("/Game/Monuments/NotreDame"), TEXT("\"Notre Dame de Paris\" par Chigirinsky, publie par Luis Alberto Galdames Marquez (Sketchfab), CC BY 4.0") },
+		{ TEXT("/Game/Monuments/ArcDeTriomphe"), TEXT("\"Arc de Triomphe\" (Sketchfab)") },
+		{ TEXT("/Game/Monuments/Louvre"), TEXT("\"The Louvre\" par PeeJaa (Sketchfab)") },
+		{ TEXT("/Game/Monuments/GrandeArche"), TEXT("\"Grande Arche\" (modele importe)") },
+	};
+
 	FString Credits()
 	{
 		FString Texte = TEXT("Modeles 3D :");
@@ -67,6 +83,15 @@ namespace
 			{
 				Texte += TEXT("\n");
 				Texte += V.Credit;
+			}
+		}
+		FAssetRegistryModule& Registre = FModuleManager::LoadModuleChecked<FAssetRegistryModule>(TEXT("AssetRegistry"));
+		for (const FCreditMonument& C : CreditsMonuments)
+		{
+			if (Registre.Get().HasAssets(FName(C.Dossier), true))
+			{
+				Texte += TEXT("\n");
+				Texte += C.Credit;
 			}
 		}
 		return Texte;

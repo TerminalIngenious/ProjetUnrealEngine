@@ -84,6 +84,7 @@ private:
 		FVector Position = FVector::ZeroVector;
 		FRotator Rotation = FRotator::ZeroRotator;
 		FVector Centre = FVector::ZeroVector;
+		float Echelle = 1.f; // les immeubles moyens sont un peu reduits pour Paris
 	};
 	TArray<FAPoser> APoser;
 	int32 ProchainAPoser = 0;

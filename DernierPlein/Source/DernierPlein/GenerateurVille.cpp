@@ -1248,6 +1248,7 @@ void AGenerateurVille::ConstruireImmeubles()
 		FVector Centre = FVector::ZeroVector; // centre de la boite par rapport a l'origine de l'acteur
 		FVector Taille = FVector::ZeroVector; // en m
 		double Bas = 0.0;                     // bas de la boite par rapport a l'origine (cm)
+		double Echelle = 1.0;                 // reduction appliquee (immeubles moyens ramenes a la hauteur parisienne)
 	};
 	TArray<FModele> Tous;
 	FString Fiche = TEXT("Modeles City Sample Buildings (largeur x profondeur x hauteur, en m)\n");
@@ -1316,18 +1317,32 @@ void AGenerateurVille::ConstruireImmeubles()
 	}
 	NbModeles = Tous.Num();
 
-	// Paris : les immeubles pas trop hauts et pas trop massifs. La Defense : les tours et les plus hauts.
+	// Paris : les immeubles pas trop hauts et pas trop massifs, tels quels. Les immeubles moyens (jusqu'a ~62 m,
+	// pas les tours) vont aussi dans Paris, reduits pour retomber a une hauteur haussmannienne (24-36 m) :
+	// sinon Paris n'aurait que les 6 petits immeubles NYA et ce serait repetitif.
+	// La Defense : les tours et tous les immeubles hauts ou moyens, a taille reelle.
 	TArray<FModele> Paris, Defense;
+	FString Reduits;
 	for (const FModele& Mo : Tous)
 	{
-		const bool bTour = Mo.Nom.Contains(TEXT("Tower")) || Mo.Taille.Z > HauteurParis;
-		if (bTour)
-		{
-			Defense.Add(Mo);
-		}
-		else if (FMath::Max(Mo.Taille.X, Mo.Taille.Y) < 90.0)
+		const bool bTour = Mo.Nom.Contains(TEXT("Tower"));
+		const double Emprise = FMath::Max(Mo.Taille.X, Mo.Taille.Y);
+		if (!bTour && Mo.Taille.Z <= HauteurParis && Emprise < 90.0)
 		{
 			Paris.Add(Mo);
+			continue;
+		}
+		Defense.Add(Mo);
+		if (!bTour && Mo.Taille.Z <= 62.0 && Emprise <= 120.0 && Mo.Taille.Z >= 15.0)
+		{
+			FModele Petit = Mo;
+			Petit.Echelle = FMath::Clamp(34.0 / Mo.Taille.Z, 0.6, 1.0);
+			Petit.Taille *= Petit.Echelle;
+			Petit.Centre *= Petit.Echelle;
+			Petit.Bas *= Petit.Echelle;
+			Paris.Add(Petit);
+			Reduits += FString::Printf(TEXT("%-52s reduit a %.0f %% pour Paris : %5.0f x %5.0f x %5.0f\n"), *Mo.Nom, Petit.Echelle * 100.0,
+				Petit.Taille.X, Petit.Taille.Y, Petit.Taille.Z);
 		}
 	}
 	if (Paris.Num() < 6)
@@ -1346,8 +1361,9 @@ void AGenerateurVille::ConstruireImmeubles()
 	for (const FModele& Mo : Tous)
 	{
 		Fiche += FString::Printf(TEXT("%-52s %5.0f x %5.0f x %5.0f   bas %6.0f cm   %s\n"), *Mo.Nom, Mo.Taille.X, Mo.Taille.Y, Mo.Taille.Z, Mo.Bas,
-			Paris.ContainsByPredicate([&Mo](const FModele& X) { return X.Nom == Mo.Nom; }) ? TEXT("Paris") : TEXT("La Defense"));
+			Paris.ContainsByPredicate([&Mo](const FModele& X) { return X.Nom == Mo.Nom && X.Echelle == 1.0; }) ? TEXT("Paris") : TEXT("La Defense"));
 	}
+	Fiche += TEXT("\n") + Reduits;
 	FFileHelper::SaveStringToFile(Fiche, *(FPaths::ProjectDir() / TEXT("ModelesVille.txt")));
 
 	// Tirage "en sac" : tous les modeles passent avant qu'un meme modele revienne, jamais deux fois de suite
@@ -1524,6 +1540,7 @@ void AGenerateurVille::ConstruireImmeubles()
 						Place.Position = Monde(Rect.Centre, -Mo.Bas - 30.0) - Decalage;
 						Place.Rotation = Rotation;
 						Place.Centre = Monde(Rect.Centre);
+						Place.Echelle = static_cast<float>(Mo.Echelle);
 						APoser.Add(Place);
 						Ajouter(Rect);
 						s += Largeur + Hasard.FRandRange(0.3, 1.2);
@@ -1646,7 +1663,7 @@ void AGenerateurVille::PoserImmeubles()
 	while (ProchainAPoser < APoser.Num() && FPlatformTime::Seconds() - Debut < 0.006)
 	{
 		const FAPoser& Place = APoser[ProchainAPoser++];
-		if (AActor* Immeuble = GetWorld()->SpawnActor<AActor>(Place.Classe, Place.Position, Place.Rotation, Parametres))
+		if (AActor* Immeuble = GetWorld()->SpawnActor<AActor>(Place.Classe, FTransform(Place.Rotation, Place.Position, FVector(Place.Echelle)), Parametres))
 		{
 			Immeubles.Add(Immeuble);
 			PositionsImmeubles.Add(Place.Centre);

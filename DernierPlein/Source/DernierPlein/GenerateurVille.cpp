@@ -899,9 +899,7 @@ namespace
 			Donnees = InArgs._Donnees;
 			const float R = TailleCarte * 0.5f;
 			Disque = MakeUnique<FSlateRoundedBoxBrush>(FLinearColor::White, R);
-			Anneau = MakeUnique<FSlateRoundedBoxBrush>(FLinearColor::Transparent, R + 4.f, FLinearColor::White, 5.f);
 			Pastille = MakeUnique<FSlateRoundedBoxBrush>(FLinearColor::White, 11.f);
-			PastilleBord = MakeUnique<FSlateRoundedBoxBrush>(FLinearColor::Transparent, 11.f, FLinearColor::White, 1.5f);
 			Point = MakeUnique<FSlateRoundedBoxBrush>(FLinearColor::White, 7.f);
 			Petit = MakeUnique<FSlateRoundedBoxBrush>(FLinearColor::White, 4.f);
 		}
@@ -913,7 +911,7 @@ namespace
 			const FVector2f C(R, R);
 
 			// Fond
-			Boite(Out, Layer, Geo, C, R, Disque.Get(), FLinearColor(0.07f, 0.08f, 0.10f, 0.88f));
+			Boite(Out, Layer, Geo, C, R, Disque.Get(), FLinearColor(0.93f, 0.93f, 0.92f, 0.92f));
 
 			// Position et cap de la voiture (en m, X est / Y nord)
 			const AGenerateurVille* V = Ville.Get();
@@ -939,27 +937,27 @@ namespace
 			const float Interieur = R - 2.f;
 
 			// Seine, parcs, rues, ruelles, ronds-points
-			Polyligne(Out, Layer + 1, Geo, Donnees.Seine, Ecran, Vue, Interieur, 110.f / MetresParPixel, FLinearColor(0.13f, 0.30f, 0.52f));
+			Polyligne(Out, Layer + 1, Geo, Donnees.Seine, Ecran, Vue, Interieur, 110.f / MetresParPixel, FLinearColor(0.62f, 0.77f, 0.90f));
 			for (const FBox2D& Parc : Donnees.Parcs)
 			{
 				const float Pas = 2.5f * MetresParPixel;
 				for (double Y = Parc.Min.Y + Pas * 0.5; Y < Parc.Max.Y; Y += Pas)
 				{
 					const TArray<FVector2D> Bande = { FVector2D(Parc.Min.X, Y), FVector2D(Parc.Max.X, Y) };
-					Polyligne(Out, Layer + 1, Geo, Bande, Ecran, Vue, Interieur, 3.2f, FLinearColor(0.16f, 0.33f, 0.16f));
+					Polyligne(Out, Layer + 1, Geo, Bande, Ecran, Vue, Interieur, 3.2f, FLinearColor(0.74f, 0.86f, 0.70f));
 				}
 			}
 			for (const FDonneesCarte::FLigne& L : Donnees.Ruelles)
 			{
-				Polyligne(Out, Layer + 2, Geo, L.Points, Ecran, Vue, Interieur, FMath::Max(1.5f, float(L.Largeur) / MetresParPixel), FLinearColor(0.42f, 0.42f, 0.45f));
+				Polyligne(Out, Layer + 2, Geo, L.Points, Ecran, Vue, Interieur, FMath::Max(1.5f, float(L.Largeur) / MetresParPixel), FLinearColor(0.66f, 0.66f, 0.66f));
 			}
 			for (const FDonneesCarte::FLigne& L : Donnees.Rues)
 			{
-				Polyligne(Out, Layer + 3, Geo, L.Points, Ecran, Vue, Interieur, FMath::Max(2.5f, float(L.Largeur) / MetresParPixel) + 2.f, FLinearColor(0.30f, 0.31f, 0.34f));
+				Polyligne(Out, Layer + 3, Geo, L.Points, Ecran, Vue, Interieur, FMath::Max(2.5f, float(L.Largeur) / MetresParPixel) + 2.f, FLinearColor(0.38f, 0.38f, 0.39f));
 			}
 			for (const FDonneesCarte::FLigne& L : Donnees.Rues)
 			{
-				Polyligne(Out, Layer + 4, Geo, L.Points, Ecran, Vue, Interieur, FMath::Max(2.5f, float(L.Largeur) / MetresParPixel), FLinearColor(0.86f, 0.86f, 0.84f));
+				Polyligne(Out, Layer + 4, Geo, L.Points, Ecran, Vue, Interieur, FMath::Max(2.5f, float(L.Largeur) / MetresParPixel), FLinearColor(0.56f, 0.56f, 0.57f));
 			}
 			for (const FVector4& RP : Donnees.RondsPoints)
 			{
@@ -970,7 +968,7 @@ namespace
 					const double A = UE_TWO_PI * i / 32.0;
 					Cercle.Add(FVector2D(RP.X + Rayon * FMath::Cos(A), RP.Y + Rayon * FMath::Sin(A)));
 				}
-				Polyligne(Out, Layer + 4, Geo, Cercle, Ecran, Vue, Interieur, FMath::Max(2.5f, float(RP.W) / MetresParPixel), FLinearColor(0.86f, 0.86f, 0.84f));
+				Polyligne(Out, Layer + 4, Geo, Cercle, Ecran, Vue, Interieur, FMath::Max(2.5f, float(RP.W) / MetresParPixel), FLinearColor(0.56f, 0.56f, 0.57f));
 			}
 
 			// Icones des monuments et des stations (seulement dans le cercle)
@@ -995,12 +993,12 @@ namespace
 					P = C + D.GetSafeNormal() * (R - 12.f);
 				}
 				Boite(Out, Layer + 7, Geo, P, 11.f, Pastille.Get(), FLinearColor(1.f, 0.78f, 0.05f));
-				Boite(Out, Layer + 8, Geo, P, 11.f, PastilleBord.Get(), FLinearColor(0.15f, 0.10f, 0.f));
+				Cercle(Out, Layer + 8, Geo, P, 10.5f, 1.5f, FLinearColor(0.15f, 0.10f, 0.f));
 				Boite(Out, Layer + 8, Geo, P, 4.f, Petit.Get(), FLinearColor(0.15f, 0.10f, 0.f));
 			}
 
 			// Bord du cercle et "N" qui tourne avec la carte
-			Boite(Out, Layer + 9, Geo, C, R + 4.f, Anneau.Get(), FLinearColor(0.92f, 0.92f, 0.92f));
+			Cercle(Out, Layer + 9, Geo, C, R + 1.f, 4.f, FLinearColor(0.30f, 0.30f, 0.32f));
 			{
 				const FVector2f DirNord(static_cast<float>(FVector2D::DotProduct(FVector2D(0.0, 1.0), Droite)),
 					static_cast<float>(-FVector2D::DotProduct(FVector2D(0.0, 1.0), Avant)));
@@ -1028,7 +1026,7 @@ namespace
 	private:
 		TWeakObjectPtr<AGenerateurVille> Ville;
 		FDonneesCarte Donnees;
-		TUniquePtr<FSlateRoundedBoxBrush> Disque, Anneau, Pastille, PastilleBord, Point, Petit;
+		TUniquePtr<FSlateRoundedBoxBrush> Disque, Pastille, Point, Petit;
 		mutable FVector2D Ici = FVector2D::ZeroVector;
 		mutable FVector2D Avant = FVector2D(0.0, 1.0);
 
@@ -1039,6 +1037,20 @@ namespace
 			const float Cote = 2.f * Rayon;
 			FSlateDrawElement::MakeBox(Out, Layer, Geo.ToPaintGeometry(FVector2f(Cote, Cote), FSlateLayoutTransform(P - FVector2f(Cote * 0.5f, Cote * 0.5f))),
 				Brosse, ESlateDrawEffect::None, Couleur);
+		}
+
+		/** Un cercle (contour seulement) de rayon Rayon centre sur P. */
+		static void Cercle(FSlateWindowElementList& Out, int32 Layer, const FGeometry& Geo, const FVector2f& P, float Rayon, float Epaisseur,
+			const FLinearColor& Couleur)
+		{
+			TArray<FVector2f> Points;
+			const int32 Nb = Rayon > 30.f ? 96 : 24;
+			for (int32 i = 0; i <= Nb; ++i)
+			{
+				const float A = 2.f * PI * i / Nb;
+				Points.Add(P + FVector2f(FMath::Cos(A), FMath::Sin(A)) * Rayon);
+			}
+			FSlateDrawElement::MakeLines(Out, Layer, Geo.ToPaintGeometry(), Points, ESlateDrawEffect::None, Couleur, true, Epaisseur);
 		}
 
 		/** Coupe le segment [A,B] au disque de centre C et rayon R. Faux s'il est entierement dehors. */
@@ -1156,8 +1168,8 @@ namespace
 				return;
 			}
 			// Pastille sombre bordee de blanc, avec le dessin du monument en blanc
-			Boite(Out, Layer, Geo, P, 11.f, Pastille.Get(), FLinearColor(0.12f, 0.16f, 0.30f));
-			Boite(Out, Layer + 1, Geo, P, 11.f, PastilleBord.Get(), FLinearColor::White);
+			Boite(Out, Layer, Geo, P, 11.f, Pastille.Get(), FLinearColor(0.36f, 0.36f, 0.38f));
+			Cercle(Out, Layer + 1, Geo, P, 10.5f, 1.5f, FLinearColor::White);
 			switch (Type)
 			{
 			case EIcone::TourEiffel:

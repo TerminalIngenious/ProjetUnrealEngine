@@ -1,0 +1,11 @@
+Modeles City Sample Buildings (largeur x profondeur x hauteur, en m)
+BPP_CHC_Ref_A1_N1                                       40 x    40 x  1937   Paris
+BPP_CHE_Ref_A1_N1                                       55 x    42 x  1870   Paris
+BPP_CHF_Ref_A1_N1                                       26 x    28 x  1835   Paris
+BPP_NYAA_Ref_N1                                         31 x     7 x  1994   La Defense
+BPP_NYAB_Ref_N1                                         30 x     7 x  1980   Paris
+BPP_NYAC_Ref_N1                                         30 x     8 x  2000   La Defense
+BPP_NYAD_Ref_N1                                         30 x     8 x  1981   Paris
+BPP_NYAE_Ref_N1                                         30 x     8 x  1979   Paris
+BPP_NYAF_Ref_N1                                         30 x     8 x  1978   Paris
+BPP_SFJ_Ref_N1                                          44 x    59 x  1928   Paris

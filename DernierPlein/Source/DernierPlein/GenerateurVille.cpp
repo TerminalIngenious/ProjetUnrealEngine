@@ -32,8 +32,14 @@
 #include "Materials/MaterialInterface.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
+#include "MeshDescription.h"
+#include "StaticMeshAttributes.h"
+#include "ProceduralMeshComponent.h"
 #include "Styling/CoreStyle.h"
 #include "UObject/ConstructorHelpers.h"
+#include "Brushes/SlateRoundedBoxBrush.h"
+#include "Rendering/DrawElements.h"
+#include "Widgets/SCompoundWidget.h"
 #include "Widgets/Layout/SBorder.h"
 #include "Widgets/Layout/SBox.h"
 #include "Widgets/Text/STextBlock.h"
@@ -630,6 +636,214 @@ namespace
 		return true;
 	}
 
+	/**
+	 * Pour les modeles "captures" (un seul objet qui contient aussi le sol ou le quartier autour du monument) :
+	 * on ne garde que le monument. On repere sa partie haute (au-dessus de 60 % de la hauteur), on decoupe autour
+	 * (+15 %), on enleve le sol plat, puis on reconstruit ces triangles dans un mesh procedural, avec les materiaux
+	 * d'origine. Le monument est mis a la hauteur voulue et pose au sol, centre sur Centre.
+	 * Renvoie faux si le dossier est vide (ou hors editeur).
+	 */
+	bool PoserModeleDecoupe(AActor* Proprio, const FString& Dossier, const FVector& Centre, double Hauteur, float Lacet, bool bAxeLongPerpendiculaire)
+	{
+#if WITH_EDITOR
+		FAssetRegistryModule& Registre = FModuleManager::LoadModuleChecked<FAssetRegistryModule>(TEXT("AssetRegistry"));
+		FARFilter Filtre;
+		Filtre.PackagePaths.Add(FName(*Dossier));
+		Filtre.ClassPaths.Add(UStaticMesh::StaticClass()->GetClassPathName());
+		Filtre.bRecursivePaths = true;
+		TArray<FAssetData> Trouves;
+		Registre.Get().GetAssets(Filtre, Trouves);
+
+		struct FTri
+		{
+			FVector P[3];
+			FVector N[3];
+			FVector2D UV[3];
+			UMaterialInterface* Materiau = nullptr;
+		};
+		TArray<FTri> Tris;
+		for (const FAssetData& Donnee : Trouves)
+		{
+			UStaticMesh* Mesh = Cast<UStaticMesh>(Donnee.GetAsset());
+			if (!Mesh || Mesh->GetNumSourceModels() == 0)
+			{
+				continue;
+			}
+			const FMeshDescription* MD = Mesh->GetMeshDescription(0);
+			if (!MD)
+			{
+				continue;
+			}
+			const FVector Echelle3D = Mesh->GetSourceModel(0).BuildSettings.BuildScale3D;
+			FStaticMeshConstAttributes Attributs(*MD);
+			TVertexAttributesConstRef<FVector3f> Positions = Attributs.GetVertexPositions();
+			TVertexInstanceAttributesConstRef<FVector3f> Normales = Attributs.GetVertexInstanceNormals();
+			TVertexInstanceAttributesConstRef<FVector2f> UVs = Attributs.GetVertexInstanceUVs();
+			TPolygonGroupAttributesConstRef<FName> NomsMateriaux = Attributs.GetPolygonGroupMaterialSlotNames();
+			const TArray<FStaticMaterial>& Materiaux = Mesh->GetStaticMaterials();
+			const bool bUVs = UVs.IsValid() && UVs.GetNumChannels() > 0;
+			for (const FTriangleID T : MD->Triangles().GetElementIDs())
+			{
+				TArrayView<const FVertexInstanceID> Sommets = MD->GetTriangleVertexInstances(T);
+				if (Sommets.Num() != 3)
+				{
+					continue;
+				}
+				FTri Tri;
+				for (int32 k = 0; k < 3; ++k)
+				{
+					const FVertexID V = MD->GetVertexInstanceVertex(Sommets[k]);
+					Tri.P[k] = FVector(Positions[V]) * Echelle3D;
+					Tri.N[k] = Normales.IsValid() ? FVector(Normales[Sommets[k]]) : FVector::ZeroVector;
+					Tri.UV[k] = bUVs ? FVector2D(UVs.Get(Sommets[k], 0)) : FVector2D::ZeroVector;
+				}
+				const FPolygonGroupID Groupe = MD->GetTrianglePolygonGroup(T);
+				int32 Slot = Groupe.GetValue();
+				if (NomsMateriaux.IsValid())
+				{
+					const FName Nom = NomsMateriaux[Groupe];
+					const int32 Trouve = Materiaux.IndexOfByPredicate([&Nom](const FStaticMaterial& S)
+						{ return S.ImportedMaterialSlotName == Nom || S.MaterialSlotName == Nom; });
+					if (Trouve != INDEX_NONE)
+					{
+						Slot = Trouve;
+					}
+				}
+				Tri.Materiau = Mesh->GetMaterial(FMath::Clamp(Slot, 0, FMath::Max(Materiaux.Num() - 1, 0)));
+				Tris.Add(Tri);
+			}
+		}
+		if (Tris.Num() == 0)
+		{
+			return false;
+		}
+
+		// 1. Hauteurs extremes
+		double ZMin = TNumericLimits<double>::Max(), ZMax = -TNumericLimits<double>::Max();
+		for (const FTri& T : Tris)
+		{
+			for (int32 k = 0; k < 3; ++k)
+			{
+				ZMin = FMath::Min(ZMin, T.P[k].Z);
+				ZMax = FMath::Max(ZMax, T.P[k].Z);
+			}
+		}
+		const double HTotale = FMath::Max(ZMax - ZMin, 1.0);
+		// 2. Emprise de la partie haute = le monument (le quartier autour est plus bas)
+		FBox2D Haut(ForceInit);
+		for (const FTri& T : Tris)
+		{
+			for (int32 k = 0; k < 3; ++k)
+			{
+				if (T.P[k].Z > ZMin + 0.6 * HTotale)
+				{
+					Haut += FVector2D(T.P[k].X, T.P[k].Y);
+				}
+			}
+		}
+		if (!Haut.bIsValid)
+		{
+			return false;
+		}
+		const FVector2D Marge = FVector2D(FMath::Max(Haut.GetSize().X, Haut.GetSize().Y) * 0.15 + HTotale * 0.02);
+		const FBox2D Decoupe(Haut.Min - Marge, Haut.Max + Marge);
+		// 3. Niveau du sol : la hauteur mediane de ce qui est autour (s'il y a quelque chose autour)
+		TArray<double> Autour;
+		for (const FTri& T : Tris)
+		{
+			const FVector C = (T.P[0] + T.P[1] + T.P[2]) / 3.0;
+			if (!Decoupe.IsInside(FVector2D(C.X, C.Y)))
+			{
+				Autour.Add(C.Z);
+			}
+		}
+		double ZSol = ZMin;
+		if (Autour.Num() >= 10)
+		{
+			Autour.Sort();
+			ZSol = FMath::Clamp(Autour[Autour.Num() / 2], ZMin, ZMin + 0.3 * HTotale);
+		}
+		const double HMonument = FMath::Max(ZMax - ZSol, 1.0);
+		// 4. On garde les triangles du monument : dans la decoupe et pas a plat au niveau du sol
+		TMap<UMaterialInterface*, int32> Sections;
+		TArray<TArray<FVector>> SV, SN;
+		TArray<TArray<FVector2D>> SUV;
+		TArray<TArray<int32>> SI;
+		TArray<UMaterialInterface*> SMat;
+		FBox Garde(ForceInit);
+		int32 NbGardes = 0;
+		for (const FTri& T : Tris)
+		{
+			const FVector C = (T.P[0] + T.P[1] + T.P[2]) / 3.0;
+			if (!Decoupe.IsInside(FVector2D(C.X, C.Y)))
+			{
+				continue;
+			}
+			const double ZHaut = FMath::Max3(T.P[0].Z, T.P[1].Z, T.P[2].Z);
+			if (ZHaut < ZSol + 0.015 * HMonument)
+			{
+				continue; // sol
+			}
+			int32* Existant = Sections.Find(T.Materiau);
+			const int32 S = Existant ? *Existant : Sections.Add(T.Materiau, SV.Num());
+			if (!Existant)
+			{
+				SV.AddDefaulted();
+				SN.AddDefaulted();
+				SUV.AddDefaulted();
+				SI.AddDefaulted();
+				SMat.Add(T.Materiau);
+			}
+			const FVector Face = FVector::CrossProduct(T.P[2] - T.P[0], T.P[1] - T.P[0]).GetSafeNormal();
+			for (int32 k = 0; k < 3; ++k)
+			{
+				SI[S].Add(SV[S].Num());
+				SV[S].Add(T.P[k]);
+				SN[S].Add(T.N[k].IsNearlyZero() ? Face : T.N[k]);
+				SUV[S].Add(T.UV[k]);
+				Garde += T.P[k];
+			}
+			++NbGardes;
+		}
+		if (NbGardes == 0 || !Garde.IsValid)
+		{
+			return false;
+		}
+
+		const FVector Taille = Garde.GetSize();
+		const double Echelle = Hauteur * 100.0 / HMonument;
+		const bool bLongEnX = Taille.X >= Taille.Y;
+		const float Rotation = Lacet + ((bAxeLongPerpendiculaire == bLongEnX) ? 90.f : 0.f);
+		const FRotator Rot(0.f, Rotation, 0.f);
+		const FVector Bas(Garde.GetCenter().X, Garde.GetCenter().Y, ZSol);
+		const FVector Position = Centre - Rot.RotateVector(Bas * Echelle);
+
+		UProceduralMeshComponent* Piece = NewObject<UProceduralMeshComponent>(Proprio);
+		Piece->SetMobility(EComponentMobility::Movable);
+		Piece->SetupAttachment(Proprio->GetRootComponent());
+		Piece->RegisterComponent();
+		Proprio->AddInstanceComponent(Piece);
+		Piece->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		for (int32 S = 0; S < SV.Num(); ++S)
+		{
+			Piece->CreateMeshSection_LinearColor(S, SV[S], SI[S], SN[S], SUV[S], TArray<FLinearColor>(), TArray<FProcMeshTangent>(), false);
+			Piece->SetMaterial(S, SMat[S]);
+		}
+		Piece->SetWorldLocationAndRotation(Position, Rot);
+		Piece->SetWorldScale3D(FVector(Echelle));
+
+		const FVector Final = FVector(Taille.X, Taille.Y, HMonument) * Echelle / 100.0;
+		if (GEngine)
+		{
+			GEngine->AddOnScreenDebugMessage(-1, 20.f, FColor::Green, FString::Printf(TEXT("%s : %d triangles gardes sur %d (decoupe), %.0f x %.0f x %.0f m"),
+				*FPaths::GetBaseFilename(Dossier), NbGardes, Tris.Num(), Final.X, Final.Y, Final.Z));
+		}
+		return true;
+#else
+		return false;
+#endif
+	}
+
 	void Message(const FString& Texte, const FColor& Couleur, float Duree = 8.f)
 	{
 		if (GEngine)
@@ -637,6 +851,354 @@ namespace
 			GEngine->AddOnScreenDebugMessage(-1, Duree, Couleur, Texte);
 		}
 	}
+}
+
+// =============================================================================================
+// Mini-carte (en haut a gauche) : la carte tourne autour de la voiture, la fleche bleue reste au centre
+// et pointe toujours vers le haut (comme Google Maps ou Waze en navigation).
+// =============================================================================================
+
+namespace
+{
+	constexpr float TailleCarte = 250.f;          // diametre a l'ecran (px)
+	constexpr float MetresParPixel = 3.4f;        // ~425 m visibles autour de la voiture
+
+	enum class EIcone : uint8 { Arc, TourEiffel, NotreDame, Louvre, GrandeArche, Obelisque, Colonne, Station };
+
+	struct FDonneesCarte
+	{
+		struct FLigne
+		{
+			TArray<FVector2D> Points;
+			double Largeur = 0.0;
+		};
+		struct FIcone
+		{
+			FVector2D P;
+			EIcone Type;
+		};
+		TArray<FLigne> Rues;
+		TArray<FLigne> Ruelles;
+		TArray<FVector4> RondsPoints; // X, Y, rayon de l'ilot, largeur de l'anneau
+		TArray<FVector2D> Seine;
+		TArray<FBox2D> Parcs;
+		TArray<FIcone> Icones;
+	};
+
+	class SMiniCarte : public SCompoundWidget
+	{
+	public:
+		SLATE_BEGIN_ARGS(SMiniCarte) {}
+			SLATE_ARGUMENT(TWeakObjectPtr<AGenerateurVille>, Ville)
+			SLATE_ARGUMENT(FDonneesCarte, Donnees)
+		SLATE_END_ARGS()
+
+		void Construct(const FArguments& InArgs)
+		{
+			Ville = InArgs._Ville;
+			Donnees = InArgs._Donnees;
+			const float R = TailleCarte * 0.5f;
+			Disque = MakeUnique<FSlateRoundedBoxBrush>(FLinearColor::White, R);
+			Anneau = MakeUnique<FSlateRoundedBoxBrush>(FLinearColor::Transparent, R + 4.f, FLinearColor::White, 5.f);
+			Pastille = MakeUnique<FSlateRoundedBoxBrush>(FLinearColor::White, 11.f);
+			PastilleBord = MakeUnique<FSlateRoundedBoxBrush>(FLinearColor::Transparent, 11.f, FLinearColor::White, 1.5f);
+			Point = MakeUnique<FSlateRoundedBoxBrush>(FLinearColor::White, 7.f);
+			Petit = MakeUnique<FSlateRoundedBoxBrush>(FLinearColor::White, 4.f);
+		}
+
+		virtual int32 OnPaint(const FPaintArgs& Args, const FGeometry& Geo, const FSlateRect& Culling, FSlateWindowElementList& Out,
+			int32 Layer, const FWidgetStyle& Style, bool bParentEnabled) const override
+		{
+			const float R = TailleCarte * 0.5f;
+			const FVector2f C(R, R);
+
+			// Fond
+			Boite(Out, Layer, Geo, C, R, Disque.Get(), FLinearColor(0.07f, 0.08f, 0.10f, 0.88f));
+
+			// Position et cap de la voiture (en m, X est / Y nord)
+			const AGenerateurVille* V = Ville.Get();
+			const APawn* Voiture = V ? UGameplayStatics::GetPlayerPawn(V, 0) : nullptr;
+			if (Voiture)
+			{
+				const FVector L = Voiture->GetActorLocation();
+				Ici = FVector2D(L.X / 100.0, -L.Y / 100.0);
+				const FVector F = Voiture->GetActorForwardVector();
+				const FVector2D Cap(F.X, -F.Y);
+				if (!Cap.IsNearlyZero())
+				{
+					Avant = Cap.GetSafeNormal();
+				}
+			}
+			const FVector2D Droite(Avant.Y, -Avant.X);
+			auto Ecran = [&](const FVector2D& P) -> FVector2f
+			{
+				const FVector2D D = P - Ici;
+				return C + FVector2f(static_cast<float>(FVector2D::DotProduct(D, Droite)), static_cast<float>(-FVector2D::DotProduct(D, Avant))) / MetresParPixel;
+			};
+			const double Vue = (R + 40.f) * MetresParPixel; // au-dela, on ne dessine rien
+			const float Interieur = R - 2.f;
+
+			// Seine, parcs, rues, ruelles, ronds-points
+			Polyligne(Out, Layer + 1, Geo, Donnees.Seine, Ecran, Vue, Interieur, 110.f / MetresParPixel, FLinearColor(0.13f, 0.30f, 0.52f));
+			for (const FBox2D& Parc : Donnees.Parcs)
+			{
+				const float Pas = 2.5f * MetresParPixel;
+				for (double Y = Parc.Min.Y + Pas * 0.5; Y < Parc.Max.Y; Y += Pas)
+				{
+					const TArray<FVector2D> Bande = { FVector2D(Parc.Min.X, Y), FVector2D(Parc.Max.X, Y) };
+					Polyligne(Out, Layer + 1, Geo, Bande, Ecran, Vue, Interieur, 3.2f, FLinearColor(0.16f, 0.33f, 0.16f));
+				}
+			}
+			for (const FDonneesCarte::FLigne& L : Donnees.Ruelles)
+			{
+				Polyligne(Out, Layer + 2, Geo, L.Points, Ecran, Vue, Interieur, FMath::Max(1.5f, float(L.Largeur) / MetresParPixel), FLinearColor(0.42f, 0.42f, 0.45f));
+			}
+			for (const FDonneesCarte::FLigne& L : Donnees.Rues)
+			{
+				Polyligne(Out, Layer + 3, Geo, L.Points, Ecran, Vue, Interieur, FMath::Max(2.5f, float(L.Largeur) / MetresParPixel) + 2.f, FLinearColor(0.30f, 0.31f, 0.34f));
+			}
+			for (const FDonneesCarte::FLigne& L : Donnees.Rues)
+			{
+				Polyligne(Out, Layer + 4, Geo, L.Points, Ecran, Vue, Interieur, FMath::Max(2.5f, float(L.Largeur) / MetresParPixel), FLinearColor(0.86f, 0.86f, 0.84f));
+			}
+			for (const FVector4& RP : Donnees.RondsPoints)
+			{
+				TArray<FVector2D> Cercle;
+				const double Rayon = RP.Z + RP.W * 0.5;
+				for (int32 i = 0; i <= 32; ++i)
+				{
+					const double A = UE_TWO_PI * i / 32.0;
+					Cercle.Add(FVector2D(RP.X + Rayon * FMath::Cos(A), RP.Y + Rayon * FMath::Sin(A)));
+				}
+				Polyligne(Out, Layer + 4, Geo, Cercle, Ecran, Vue, Interieur, FMath::Max(2.5f, float(RP.W) / MetresParPixel), FLinearColor(0.86f, 0.86f, 0.84f));
+			}
+
+			// Icones des monuments et des stations (seulement dans le cercle)
+			for (const FDonneesCarte::FIcone& I : Donnees.Icones)
+			{
+				const FVector2f P = Ecran(I.P);
+				if ((P - C).Size() > R - 12.f)
+				{
+					continue;
+				}
+				DessinerIcone(Out, Layer + 6, Geo, P, I.Type);
+			}
+
+			// Objectif : pastille jaune, ramenee sur le bord du cercle s'il est loin
+			FVector2D Cible;
+			if (V && V->PositionObjectif(Cible))
+			{
+				FVector2f P = Ecran(Cible);
+				const FVector2f D = P - C;
+				if (D.Size() > R - 12.f)
+				{
+					P = C + D.GetSafeNormal() * (R - 12.f);
+				}
+				Boite(Out, Layer + 7, Geo, P, 11.f, Pastille.Get(), FLinearColor(1.f, 0.78f, 0.05f));
+				Boite(Out, Layer + 8, Geo, P, 11.f, PastilleBord.Get(), FLinearColor(0.15f, 0.10f, 0.f));
+				Boite(Out, Layer + 8, Geo, P, 4.f, Petit.Get(), FLinearColor(0.15f, 0.10f, 0.f));
+			}
+
+			// Bord du cercle et "N" qui tourne avec la carte
+			Boite(Out, Layer + 9, Geo, C, R + 4.f, Anneau.Get(), FLinearColor(0.92f, 0.92f, 0.92f));
+			{
+				const FVector2f DirNord(static_cast<float>(FVector2D::DotProduct(FVector2D(0.0, 1.0), Droite)),
+					static_cast<float>(-FVector2D::DotProduct(FVector2D(0.0, 1.0), Avant)));
+				const FVector2f PN = C + DirNord.GetSafeNormal() * (R + 2.f);
+				Boite(Out, Layer + 10, Geo, PN, 11.f, Pastille.Get(), FLinearColor(0.07f, 0.08f, 0.10f));
+				const FSlateFontInfo Police = FCoreStyle::GetDefaultFontStyle("Bold", 10);
+				FSlateDrawElement::MakeText(Out, Layer + 11, Geo.ToPaintGeometry(FVector2f(14.f, 16.f), FSlateLayoutTransform(PN - FVector2f(4.5f, 8.f))),
+					FString(TEXT("N")), Police, ESlateDrawEffect::None, FLinearColor::White);
+			}
+
+			// La fleche bleue, toujours vers le haut
+			{
+				const TArray<FVector2f> Fleche = { { 0.f, -13.f }, { 10.f, 11.f }, { 0.f, 5.f }, { -10.f, 11.f } };
+				TArray<FVector2f> Grande;
+				for (const FVector2f& P : Fleche)
+				{
+					Grande.Add(FVector2f(P.X * 1.35f, P.Y * 1.35f + 0.5f));
+				}
+				Remplir(Out, Layer + 12, Geo, C, Grande, FLinearColor::White);
+				Remplir(Out, Layer + 13, Geo, C, Fleche, FLinearColor(0.10f, 0.45f, 1.0f));
+			}
+			return Layer + 13;
+		}
+
+	private:
+		TWeakObjectPtr<AGenerateurVille> Ville;
+		FDonneesCarte Donnees;
+		TUniquePtr<FSlateRoundedBoxBrush> Disque, Anneau, Pastille, PastilleBord, Point, Petit;
+		mutable FVector2D Ici = FVector2D::ZeroVector;
+		mutable FVector2D Avant = FVector2D(0.0, 1.0);
+
+		/** Un disque (pinceau arrondi de meme rayon) centre sur P. */
+		static void Boite(FSlateWindowElementList& Out, int32 Layer, const FGeometry& Geo, const FVector2f& P, float Rayon, const FSlateBrush* Brosse,
+			const FLinearColor& Couleur)
+		{
+			const float Cote = 2.f * Rayon;
+			FSlateDrawElement::MakeBox(Out, Layer, Geo.ToPaintGeometry(FVector2f(Cote, Cote), FSlateLayoutTransform(P - FVector2f(Cote * 0.5f, Cote * 0.5f))),
+				Brosse, ESlateDrawEffect::None, Couleur);
+		}
+
+		/** Coupe le segment [A,B] au disque de centre C et rayon R. Faux s'il est entierement dehors. */
+		static bool Couper(const FVector2f& C, float R, FVector2f& A, FVector2f& B)
+		{
+			const FVector2f D = B - A;
+			const FVector2f F = A - C;
+			const float a = D.SizeSquared();
+			const float b = 2.f * FVector2f::DotProduct(F, D);
+			const float c = F.SizeSquared() - R * R;
+			if (a < 1e-6f)
+			{
+				return c <= 0.f;
+			}
+			const float Delta = b * b - 4.f * a * c;
+			if (Delta <= 0.f)
+			{
+				return false;
+			}
+			const float Racine = FMath::Sqrt(Delta);
+			const float T0 = FMath::Max((-b - Racine) / (2.f * a), 0.f);
+			const float T1 = FMath::Min((-b + Racine) / (2.f * a), 1.f);
+			if (T0 >= T1)
+			{
+				return false;
+			}
+			const FVector2f A0 = A;
+			A = A0 + D * T0;
+			B = A0 + D * T1;
+			return true;
+		}
+
+		/** Trace une ligne (en m) dans le cercle, en morceaux continus. */
+		template<typename FVersEcran>
+		void Polyligne(FSlateWindowElementList& Out, int32 Layer, const FGeometry& Geo, const TArray<FVector2D>& Points, const FVersEcran& Ecran,
+			double Vue, float Rayon, float Epaisseur, const FLinearColor& Couleur) const
+		{
+			const FVector2f C(TailleCarte * 0.5f, TailleCarte * 0.5f);
+			TArray<FVector2f> Morceau;
+			auto Finir = [&]()
+			{
+				if (Morceau.Num() >= 2)
+				{
+					FSlateDrawElement::MakeLines(Out, Layer, Geo.ToPaintGeometry(), Morceau, ESlateDrawEffect::None, Couleur, true, Epaisseur);
+				}
+				Morceau.Reset();
+			};
+			for (int32 i = 0; i + 1 < Points.Num(); ++i)
+			{
+				if (DistanceSegment(Ici, Points[i], Points[i + 1]) > Vue)
+				{
+					Finir();
+					continue;
+				}
+				FVector2f A = Ecran(Points[i]);
+				FVector2f B = Ecran(Points[i + 1]);
+				const FVector2f A0 = A, B0 = B;
+				if (!Couper(C, Rayon - Epaisseur * 0.5f, A, B))
+				{
+					Finir();
+					continue;
+				}
+				if (Morceau.Num() == 0 || !A.Equals(A0, 0.01f))
+				{
+					Finir();
+					Morceau.Add(A);
+				}
+				Morceau.Add(B);
+				if (!B.Equals(B0, 0.01f))
+				{
+					Finir();
+				}
+			}
+			Finir();
+		}
+
+		/** Remplit un polygone (coordonnees autour de Centre) par lignes horizontales. */
+		static void Remplir(FSlateWindowElementList& Out, int32 Layer, const FGeometry& Geo, const FVector2f& Centre, const TArray<FVector2f>& Poly,
+			const FLinearColor& Couleur)
+		{
+			float YMin = TNumericLimits<float>::Max(), YMax = -TNumericLimits<float>::Max();
+			for (const FVector2f& P : Poly)
+			{
+				YMin = FMath::Min(YMin, P.Y);
+				YMax = FMath::Max(YMax, P.Y);
+			}
+			for (float Y = YMin + 0.25f; Y < YMax; Y += 0.5f)
+			{
+				TArray<float> Xs;
+				for (int32 i = 0, j = Poly.Num() - 1; i < Poly.Num(); j = i++)
+				{
+					const FVector2f& A = Poly[i];
+					const FVector2f& B = Poly[j];
+					if ((A.Y > Y) != (B.Y > Y))
+					{
+						Xs.Add(A.X + (Y - A.Y) * (B.X - A.X) / (B.Y - A.Y));
+					}
+				}
+				Xs.Sort();
+				for (int32 k = 0; k + 1 < Xs.Num(); k += 2)
+				{
+					const TArray<FVector2f> Trait = { Centre + FVector2f(Xs[k], Y), Centre + FVector2f(Xs[k + 1], Y) };
+					FSlateDrawElement::MakeLines(Out, Layer, Geo.ToPaintGeometry(), Trait, ESlateDrawEffect::None, Couleur, true, 1.f);
+				}
+			}
+		}
+
+		void DessinerIcone(FSlateWindowElementList& Out, int32 Layer, const FGeometry& Geo, const FVector2f& P, EIcone Type) const
+		{
+			if (Type == EIcone::Station)
+			{
+				// Petite pastille verte avec une pompe blanche
+				Boite(Out, Layer, Geo, P, 7.f, Point.Get(), FLinearColor(0.15f, 0.75f, 0.10f));
+				Traits(Out, Layer + 1, Geo, P, { { { -2.5f, 4.f }, { -2.5f, -3.5f }, { 1.5f, -3.5f }, { 1.5f, 4.f } }, { { 1.5f, -1.5f }, { 3.5f, -0.5f }, { 3.5f, 3.f } } }, 1.3f);
+				return;
+			}
+			// Pastille sombre bordee de blanc, avec le dessin du monument en blanc
+			Boite(Out, Layer, Geo, P, 11.f, Pastille.Get(), FLinearColor(0.12f, 0.16f, 0.30f));
+			Boite(Out, Layer + 1, Geo, P, 11.f, PastilleBord.Get(), FLinearColor::White);
+			switch (Type)
+			{
+			case EIcone::TourEiffel:
+				Traits(Out, Layer + 2, Geo, P, { { { -5.f, 7.f }, { -1.f, -3.f }, { 0.f, -8.f }, { 1.f, -3.f }, { 5.f, 7.f } }, { { -3.5f, 3.f }, { 3.5f, 3.f } }, { { -1.6f, -2.f }, { 1.6f, -2.f } } }, 1.4f);
+				break;
+			case EIcone::Arc:
+				Traits(Out, Layer + 2, Geo, P, { { { -6.f, 6.f }, { -6.f, -5.f }, { 6.f, -5.f }, { 6.f, 6.f } }, { { -2.f, 6.f }, { -2.f, 0.f }, { 0.f, -2.f }, { 2.f, 0.f }, { 2.f, 6.f } }, { { -6.f, -2.5f }, { 6.f, -2.5f } } }, 1.4f);
+				break;
+			case EIcone::NotreDame:
+				Traits(Out, Layer + 2, Geo, P, { { { -6.f, 6.f }, { -6.f, -5.f }, { -2.5f, -5.f }, { -2.5f, 6.f } }, { { 2.5f, 6.f }, { 2.5f, -5.f }, { 6.f, -5.f }, { 6.f, 6.f } }, { { -2.5f, -1.f }, { 2.5f, -1.f } }, { { -1.f, 6.f }, { -1.f, 2.5f }, { 0.f, 1.5f }, { 1.f, 2.5f }, { 1.f, 6.f } } }, 1.3f);
+				break;
+			case EIcone::Louvre:
+				Traits(Out, Layer + 2, Geo, P, { { { -7.f, 5.f }, { 0.f, -6.f }, { 7.f, 5.f }, { -7.f, 5.f } }, { { -3.5f, -0.5f }, { 3.5f, -0.5f } } }, 1.4f);
+				break;
+			case EIcone::GrandeArche:
+				Traits(Out, Layer + 2, Geo, P, { { { -6.f, 6.f }, { -6.f, -6.f }, { 6.f, -6.f }, { 6.f, 6.f }, { -6.f, 6.f } }, { { -3.f, 6.f }, { -3.f, -3.f }, { 3.f, -3.f }, { 3.f, 6.f } } }, 1.4f);
+				break;
+			case EIcone::Obelisque:
+				Traits(Out, Layer + 2, Geo, P, { { { -2.f, 6.f }, { -1.5f, -4.f }, { 0.f, -7.f }, { 1.5f, -4.f }, { 2.f, 6.f } }, { { -4.f, 6.f }, { 4.f, 6.f } } }, 1.4f);
+				break;
+			case EIcone::Colonne:
+				Traits(Out, Layer + 2, Geo, P, { { { 0.f, 6.f }, { 0.f, -5.f } }, { { -3.f, 6.f }, { 3.f, 6.f } }, { { -2.f, -5.f }, { 2.f, -5.f } }, { { 0.f, -5.f }, { 0.f, -8.f } } }, 1.6f);
+				break;
+			default:
+				break;
+			}
+		}
+
+		static void Traits(FSlateWindowElementList& Out, int32 Layer, const FGeometry& Geo, const FVector2f& P, const TArray<TArray<FVector2f>>& Lignes, float Epaisseur)
+		{
+			for (const TArray<FVector2f>& Ligne : Lignes)
+			{
+				TArray<FVector2f> Points;
+				for (const FVector2f& Q : Ligne)
+				{
+					Points.Add(P + Q);
+				}
+				FSlateDrawElement::MakeLines(Out, Layer, Geo.ToPaintGeometry(), Points, ESlateDrawEffect::None, FLinearColor::White, true, Epaisseur);
+			}
+		}
+	};
 }
 
 // =============================================================================================
@@ -701,7 +1263,12 @@ void AGenerateurVille::EndPlay(const EEndPlayReason::Type EndPlayReason)
 	{
 		GetWorld()->GetGameViewport()->RemoveViewportWidgetContent(Affichage.ToSharedRef());
 	}
+	if (MiniCarte.IsValid() && GetWorld() && GetWorld()->GetGameViewport())
+	{
+		GetWorld()->GetGameViewport()->RemoveViewportWidgetContent(MiniCarte.ToSharedRef());
+	}
 	Affichage.Reset();
+	MiniCarte.Reset();
 	Super::EndPlay(EndPlayReason);
 }
 
@@ -1081,7 +1648,8 @@ void AGenerateurVille::ConstruireMonuments()
 		FVector2D P, Axe;
 		Sortie(0, Etoile, 0.0, P, Axe);
 		const float LacetAxe = LacetDe(Axe);
-		if (PoserModele(this, TEXT("/Game/Monuments/ArcDeTriomphe"), Monde(C, 30.0), 50.0, LacetAxe, true, 60.0, 60.0))
+		// Le modele contient aussi la place autour : on decoupe l'Arc seul (50 m de haut comme le vrai)
+		if (PoserModeleDecoupe(this, TEXT("/Game/Monuments/ArcDeTriomphe"), Monde(C, 30.0), 50.0, LacetAxe, true))
 		{
 			Message(TEXT("Monument : Arc de Triomphe (modele 3D)"), FColor::Green, 6.f);
 		}
@@ -1154,11 +1722,8 @@ void AGenerateurVille::ConstruireMonuments()
 	{
 		const FZone& Z = ZoneLouvre;
 		const float Lacet = LacetDe(Z.Axe());
-		if (PoserModele(this, TEXT("/Game/Monuments/Louvre"), Monde(Z.Centre), 30.0, Lacet, false, Z.Long, Z.Larg))
-		{
-			Message(TEXT("Monument : Louvre (modele 3D)"), FColor::Green, 6.f);
-		}
-		else
+		// Le modele "The Louvre" importe est une capture du quartier (morceaux dechires, flottants) : on garde
+		// la version construite, plus propre
 		{
 			// En blocs : palais en U ouvert vers les Tuileries, toits en zinc, et la pyramide de verre
 			UInstancedStaticMeshComponent* Zinc = Couche(Cube, FLinearColor(0.33f, 0.36f, 0.40f), false);
@@ -2086,4 +2651,80 @@ void AGenerateurVille::CreerAffichage()
 			]
 		];
 	Client->AddViewportWidgetContent(Affichage.ToSharedRef(), 5);
+
+	// Mini-carte "a la GTA", en haut a gauche
+	FDonneesCarte Donnees;
+	const TArray<FRue>& Liste = Rues();
+	for (int32 i = 0; i < Liste.Num(); ++i)
+	{
+		FDonneesCarte::FLigne L;
+		L.Points = Traces()[i].Points;
+		L.Largeur = Liste[i].Largeur;
+		Donnees.Rues.Add(L);
+	}
+	for (int32 k = 0; k < NbRuelles; ++k)
+	{
+		FDonneesCarte::FLigne L;
+		FVector2D A, B;
+		BoutsRuelle(k, A, B);
+		L.Points = { A, B };
+		L.Largeur = LargeurRuelle;
+		Donnees.Ruelles.Add(L);
+	}
+	for (int32 N = 0; N < NbNoeuds; ++N)
+	{
+		if (Noeuds[N].RayonIle > 0.0)
+		{
+			Donnees.RondsPoints.Add(FVector4(Pos(N).X, Pos(N).Y, Noeuds[N].RayonIle, RayonCarrefour(N) - Noeuds[N].RayonIle));
+		}
+	}
+	Donnees.Seine = Seine();
+	for (const FParc& Parc : Parcs)
+	{
+		Donnees.Parcs.Add(FBox2D(Parc.Centre - Parc.Taille * 0.5, Parc.Centre + Parc.Taille * 0.5));
+	}
+	Donnees.Icones.Add({ Pos(Etoile), EIcone::Arc });
+	Donnees.Icones.Add({ PiedTourEiffel(), EIcone::TourEiffel });
+	Donnees.Icones.Add({ ZoneNotreDame.Centre, EIcone::NotreDame });
+	Donnees.Icones.Add({ ZoneLouvre.Centre, EIcone::Louvre });
+	Donnees.Icones.Add({ CentreGrandeArche(), EIcone::GrandeArche });
+	Donnees.Icones.Add({ Pos(Concorde), EIcone::Obelisque });
+	Donnees.Icones.Add({ Pos(Bastille), EIcone::Colonne });
+	for (const FVector2D& S : StationsRues)
+	{
+		const int32 Index = static_cast<int32>(S.X);
+		if (Liste.IsValidIndex(Index))
+		{
+			FVector2D P, Dir;
+			Echantillonner(Index, LongueurRue(Index) * S.Y, P, Dir);
+			Donnees.Icones.Add({ P, EIcone::Station });
+		}
+	}
+
+	MiniCarte = SNew(SBox)
+		.HAlign(HAlign_Left)
+		.VAlign(VAlign_Top)
+		.Padding(FMargin(24.f, 24.f, 0.f, 0.f))
+		[
+			SNew(SBox)
+			.WidthOverride(TailleCarte)
+			.HeightOverride(TailleCarte)
+			.Visibility(EVisibility::HitTestInvisible)
+			[
+				SNew(SMiniCarte)
+				.Ville(this)
+				.Donnees(MoveTemp(Donnees))
+			]
+		];
+	Client->AddViewportWidgetContent(MiniCarte.ToSharedRef(), 6);
+}
+
+bool AGenerateurVille::PositionObjectif(FVector2D& Out) const
+{
+	if (bTermine || Objectif < 0 || Objectif >= NbObjectifs)
+	{
+		return false;
+	}
+	Out = Pos(Parcours[Objectif]);
+	return true;
 }

@@ -70,7 +70,6 @@ namespace
 		{ TEXT("/Game/Monuments/TourEiffel"), TEXT("\"FREE La Tour Eiffel\" par SDC PERFORMANCE (Sketchfab), CC BY 4.0") },
 		{ TEXT("/Game/Monuments/NotreDame"), TEXT("\"Notre Dame de Paris\" par Chigirinsky, publie par Luis Alberto Galdames Marquez (Sketchfab), CC BY 4.0") },
 		{ TEXT("/Game/Monuments/ArcDeTriomphe"), TEXT("\"Arc de Triomphe\" (Sketchfab)") },
-		{ TEXT("/Game/Monuments/Louvre"), TEXT("\"The Louvre\" par PeeJaa (Sketchfab)") },
 		{ TEXT("/Game/Monuments/GrandeArche"), TEXT("\"Grande Arche\" (modele importe)") },
 	};
 

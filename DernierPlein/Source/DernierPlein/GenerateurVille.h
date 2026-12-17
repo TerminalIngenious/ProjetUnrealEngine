@@ -34,6 +34,9 @@ public:
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 	virtual void Tick(float DeltaSeconds) override;
 
+	/** Position (m, X est / Y nord) de l'objectif en cours, pour la mini-carte. Faux si la partie est finie. */
+	bool PositionObjectif(FVector2D& Out) const;
+
 private:
 	// --- Construction ---
 	void PreparerLumiere();
@@ -106,4 +109,5 @@ private:
 	int32 NbModeles = 0;
 
 	TSharedPtr<SWidget> Affichage;
+	TSharedPtr<SWidget> MiniCarte;
 };

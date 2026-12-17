@@ -27,6 +27,7 @@
 #include "GameFramework/PlayerController.h"
 #include "HAL/IConsoleManager.h"
 #include "Kismet/GameplayStatics.h"
+#include "AssetRegistry/AssetRegistryModule.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
 #include "Misc/FileHelper.h"
@@ -424,9 +425,17 @@ namespace
 	/** La tour Eiffel, dans l'angle libre a l'ouest du carrefour "Tour Eiffel". */
 	FVector2D PiedTourEiffel() { return Pos(TourEiffel) + FVector2D(-110.0, -40.0); }
 
+	/** La Grande Arche, au bout de l'axe historique, juste apres le rond-point de La Defense. */
+	FVector2D CentreGrandeArche()
+	{
+		FVector2D P, Dir;
+		Sortie(32, LaDefense, 0.0, P, Dir); // rue P1 - La Defense, direction en s'eloignant de La Defense
+		return Pos(LaDefense) - Dir * (RayonCarrefour(LaDefense) + 80.0);
+	}
+
 	bool PresDUnMonument(const FVector2D& P)
 	{
-		return FVector2D::Distance(P, PiedTourEiffel()) < 75.0;
+		return FVector2D::Distance(P, PiedTourEiffel()) < 75.0 || FVector2D::Distance(P, CentreGrandeArche()) < 95.0;
 	}
 
 	FVector Monde(const FVector2D& P, double Z = 0.0)
@@ -460,6 +469,61 @@ namespace
 			return true;
 		}
 	};
+
+	/**
+	 * Pose tous les static meshes d'un dossier (un modele importe, en un ou plusieurs morceaux) comme un seul monument :
+	 * mis a la hauteur voulue, pose au sol, centre sur Centre. Si AxeLongPerpendiculaire est vrai, le cote le plus long
+	 * du modele est mis en travers de la direction Lacet (pour un arc : on passe dessous dans l'axe de l'avenue).
+	 * Renvoie faux si le dossier est vide ou absent.
+	 */
+	bool PoserModele(AActor* Proprio, const FString& Dossier, const FVector& Centre, double Hauteur, float Lacet, bool bAxeLongPerpendiculaire)
+	{
+		FAssetRegistryModule& Registre = FModuleManager::LoadModuleChecked<FAssetRegistryModule>(TEXT("AssetRegistry"));
+		FARFilter Filtre;
+		Filtre.PackagePaths.Add(FName(*Dossier));
+		Filtre.ClassPaths.Add(UStaticMesh::StaticClass()->GetClassPathName());
+		Filtre.bRecursivePaths = true;
+		TArray<FAssetData> Trouves;
+		Registre.Get().GetAssets(Filtre, Trouves);
+
+		TArray<UStaticMesh*> Morceaux;
+		FBox Boite(ForceInit);
+		for (const FAssetData& Donnee : Trouves)
+		{
+			if (UStaticMesh* Mesh = Cast<UStaticMesh>(Donnee.GetAsset()))
+			{
+				Morceaux.Add(Mesh);
+				Boite += Mesh->GetBoundingBox();
+			}
+		}
+		if (Morceaux.Num() == 0 || !Boite.IsValid || Boite.GetSize().Z <= 1.0)
+		{
+			return false;
+		}
+
+		const FVector Taille = Boite.GetSize();
+		const double Echelle = Hauteur * 100.0 / Taille.Z;
+		const bool bLongEnX = Taille.X >= Taille.Y;
+		// On veut le cote long en travers de la direction : il doit etre sur l'axe Y local apres rotation
+		const float Rotation = Lacet + ((bAxeLongPerpendiculaire == bLongEnX) ? 90.f : 0.f);
+		const FRotator Rot(0.f, Rotation, 0.f);
+		const FVector Bas(Boite.GetCenter().X, Boite.GetCenter().Y, Boite.Min.Z);
+		const FVector Position = Centre - Rot.RotateVector(Bas * Echelle);
+
+		for (UStaticMesh* Mesh : Morceaux)
+		{
+			UStaticMeshComponent* Piece = NewObject<UStaticMeshComponent>(Proprio);
+			Piece->SetStaticMesh(Mesh);
+			Piece->SetMobility(EComponentMobility::Movable);
+			Piece->SetupAttachment(Proprio->GetRootComponent());
+			Piece->RegisterComponent();
+			Proprio->AddInstanceComponent(Piece);
+			Piece->SetWorldLocationAndRotation(Position, Rot);
+			Piece->SetWorldScale3D(FVector(Echelle));
+			Piece->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
+		}
+		return true;
+	}
 
 	void Message(const FString& Texte, const FColor& Couleur, float Duree = 8.f)
 	{
@@ -880,15 +944,57 @@ void AGenerateurVille::ConstruireMonuments()
 	UInstancedStaticMeshComponent* Or = Couche(Cone, FLinearColor(0.75f, 0.55f, 0.15f), false);
 	UInstancedStaticMeshComponent* Fer = Couche(Cube, FLinearColor(0.16f, 0.11f, 0.07f), true);
 
-	// Arc de Triomphe (au centre de l'Etoile) : deux piliers et l'attique
+	// Arc de Triomphe (au centre de l'Etoile), dans l'axe des Champs-Elysees
 	{
 		const FVector2D C = Pos(Etoile);
-		const double Larg = 30.0, Prof = 15.0, Haut = 34.0;
-		for (int32 Cote = -1; Cote <= 1; Cote += 2)
+		FVector2D P, Axe;
+		Sortie(0, Etoile, 0.0, P, Axe);
+		const float LacetAxe = LacetDe(Axe);
+		if (PoserModele(this, TEXT("/Game/Monuments/ArcDeTriomphe"), Monde(C, 30.0), 50.0, LacetAxe, true))
 		{
-			Pave(PierreCube, Monde(C + FVector2D(Cote * Larg * 0.33, 0.0), Haut * 0.35 * M), FVector(Larg * 0.34 * M, Prof * M, Haut * 0.7 * M));
+			Message(TEXT("Monument : Arc de Triomphe (modele 3D)"), FColor::Green, 6.f);
 		}
-		Pave(PierreCube, Monde(C, Haut * 0.85 * M), FVector(Larg * M, Prof * M, Haut * 0.3 * M));
+		else
+		{
+			// En blocs : deux piliers et l'attique, le passage dans l'axe de l'avenue
+			const FVector2D Travers(-Axe.Y, Axe.X);
+			const double Larg = 30.0, Prof = 15.0, Haut = 34.0;
+			for (int32 Cote = -1; Cote <= 1; Cote += 2)
+			{
+				Pave(PierreCube, Monde(C + Travers * (Cote * Larg * 0.33), Haut * 0.35 * M), FVector(Prof * M, Larg * 0.34 * M, Haut * 0.7 * M), LacetAxe);
+			}
+			Pave(PierreCube, Monde(C, Haut * 0.85 * M), FVector(Prof * M, Larg * M, Haut * 0.3 * M), LacetAxe);
+		}
+	}
+
+	// La Grande Arche de La Defense : un grand cube evide de marbre blanc (~110 m), dans l'axe
+	{
+		const FVector2D C = CentreGrandeArche();
+		FVector2D P, Axe;
+		Sortie(32, LaDefense, 0.0, P, Axe);
+		const float LacetAxe = LacetDe(Axe);
+		if (PoserModele(this, TEXT("/Game/Monuments/GrandeArche"), Monde(C), 110.0, LacetAxe, true))
+		{
+			Message(TEXT("Monument : Grande Arche (modele 3D)"), FColor::Green, 6.f);
+		}
+		else
+		{
+			UInstancedStaticMeshComponent* Marbre = Couche(Cube, FLinearColor(0.85f, 0.86f, 0.88f), true);
+			UInstancedStaticMeshComponent* Verre = Couche(Cube, FLinearColor(0.10f, 0.16f, 0.22f), false);
+			const FVector2D Travers(-Axe.Y, Axe.X);
+			const double Cote = 110.0, Epaisseur = 18.0, Prof = 70.0;
+			// Les deux montants
+			for (int32 S = -1; S <= 1; S += 2)
+			{
+				const FVector2D Montant = C + Travers * (S * (Cote - Epaisseur) * 0.5);
+				Pave(Marbre, Monde(Montant, Cote * 0.5 * M), FVector(Prof * M, Epaisseur * M, Cote * M), LacetAxe);
+				// Facade vitree interieure
+				Pave(Verre, Monde(C + Travers * (S * (Cote * 0.5 - Epaisseur - 0.3)), Cote * 0.5 * M), FVector(Prof * 0.9 * M, 0.5 * M, (Cote - 2.0 * Epaisseur) * M), LacetAxe);
+			}
+			// Le toit et le socle
+			Pave(Marbre, Monde(C, (Cote - Epaisseur * 0.5) * M), FVector(Prof * M, Cote * M, Epaisseur * M), LacetAxe);
+			Pave(Marbre, Monde(C, 3.0 * M), FVector(Prof * M, Cote * M, 6.0 * M), LacetAxe);
+		}
 	}
 
 	// Obelisque de la Concorde
@@ -910,6 +1016,11 @@ void AGenerateurVille::ConstruireMonuments()
 	// Tour Eiffel (silhouette : 4 piliers inclines, 2 plateformes, le fut et l'antenne), ~200 m
 	{
 		const FVector2D C = PiedTourEiffel();
+		if (PoserModele(this, TEXT("/Game/Monuments/TourEiffel"), Monde(C), 270.0, 0.f, false))
+		{
+			Message(TEXT("Monument : tour Eiffel (modele 3D)"), FColor::Green, 6.f);
+			return;
+		}
 		const double Base = 50.0;   // demi-ecart des piliers au sol
 		const double H1 = 45.0;     // premier etage
 		const double Haut1 = 22.0;  // demi-ecart au premier etage

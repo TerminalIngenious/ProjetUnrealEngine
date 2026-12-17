@@ -29,6 +29,7 @@
 #include "Kismet/GameplayStatics.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
+#include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
 #include "Styling/CoreStyle.h"
 #include "UObject/ConstructorHelpers.h"
@@ -89,53 +90,137 @@ namespace
 		int32 A;
 		int32 B;
 		double Largeur; // m
+		double K1 = 0.0; // courbure : decalage des points de controle (fraction de la longueur)
+		double K2 = 0.0;
 	};
 
 	const TArray<FRue>& Rues()
 	{
 		static const TArray<FRue> Liste = {
 			// Rive droite
-			{ Etoile, Concorde, 26.0 },          // Champs-Elysees
-			{ Concorde, Louvre, 18.0 },          // Rivoli
-			{ Louvre, HotelDeVille, 18.0 },
-			{ HotelDeVille, Bastille, 18.0 },    // Saint-Antoine
-			{ Etoile, Opera, 18.0 },             // boulevard Haussmann
-			{ Opera, Concorde, 16.0 },           // rue Royale
-			{ Opera, Republique, 20.0 },         // grands boulevards
-			{ Republique, Bastille, 18.0 },
-			{ Etoile, Trocadero, 18.0 },         // avenue Kleber
-			{ Opera, P2, 16.0 },
-			{ Republique, P3, 16.0 },
-			{ Bastille, P4, 16.0 },
+			{ Etoile, Concorde, 26.0, 0.000, 0.000 },          // Champs-Elysees
+			{ Concorde, Louvre, 18.0, 0.191, 0.236 },          // Rivoli
+			{ Louvre, HotelDeVille, 18.0, 0.195, 0.221 },
+			{ HotelDeVille, Bastille, 18.0, 0.194, -0.176 },    // Saint-Antoine
+			{ Etoile, Opera, 18.0, 0.166, 0.185 },             // boulevard Haussmann
+			{ Opera, Concorde, 16.0, 0.198, -0.212 },           // rue Royale
+			{ Opera, Republique, 20.0, -0.194, -0.239 },         // grands boulevards
+			{ Republique, Bastille, 18.0, -0.199, 0.215 },
+			{ Etoile, Trocadero, 18.0, -0.200, -0.240 },         // avenue Kleber
+			{ Opera, P2, 16.0, -0.171, -0.209 },
+			{ Republique, P3, 16.0, -0.189, -0.235 },
+			{ Bastille, P4, 16.0, 0.191, -0.226 },
 			// Ponts
-			{ Trocadero, TourEiffel, 18.0 },     // pont d'Iena
-			{ Invalides, Concorde, 18.0 },       // pont de la Concorde
-			{ SaintGermain, Louvre, 14.0 },      // pont des Arts
-			{ SaintMichel, HotelDeVille, 16.0 }, // pont d'Arcole
-			{ Austerlitz, Bastille, 18.0 },      // pont d'Austerlitz
-			{ Trocadero, P8, 16.0 },
+			{ Trocadero, TourEiffel, 18.0, 0.197, 0.236 },     // pont d'Iena
+			{ Invalides, Concorde, 18.0, 0.199, -0.182 },       // pont de la Concorde
+			{ SaintGermain, Louvre, 14.0, 0.196, -0.216 },      // pont des Arts
+			{ SaintMichel, HotelDeVille, 16.0, 0.194, 0.240 }, // pont d'Arcole
+			{ Austerlitz, Bastille, 18.0, -0.187, -0.214 },      // pont d'Austerlitz
+			{ Trocadero, P8, 16.0, 0.192, 0.230 },
 			// Rive gauche
-			{ TourEiffel, Invalides, 18.0 },
-			{ Invalides, SaintGermain, 18.0 },   // boulevard Saint-Germain
-			{ SaintGermain, SaintMichel, 18.0 },
-			{ SaintMichel, Austerlitz, 16.0 },
-			{ Invalides, Montparnasse, 16.0 },
-			{ TourEiffel, Montparnasse, 16.0 },
-			{ Montparnasse, PlaceItalie, 18.0 },
-			{ SaintMichel, PlaceItalie, 16.0 },  // boulevard Saint-Michel
-			{ PlaceItalie, Austerlitz, 16.0 },
-			{ Austerlitz, P5, 16.0 },
-			{ PlaceItalie, P6, 16.0 },
-			{ Montparnasse, P7, 16.0 },
-			{ TourEiffel, P7, 16.0 },
+			{ TourEiffel, Invalides, 18.0, 0.199, 0.197 },
+			{ Invalides, SaintGermain, 18.0, 0.200, -0.206 },   // boulevard Saint-Germain
+			{ SaintGermain, SaintMichel, 18.0, -0.192, -0.224 },
+			{ SaintMichel, Austerlitz, 16.0, 0.190, 0.206 },
+			{ Invalides, Montparnasse, 16.0, 0.173, 0.213 },
+			{ TourEiffel, Montparnasse, 16.0, 0.166, 0.182 },
+			{ Montparnasse, PlaceItalie, 18.0, 0.175, -0.191 },
+			{ SaintMichel, PlaceItalie, 16.0, 0.162, -0.182 },  // boulevard Saint-Michel
+			{ PlaceItalie, Austerlitz, 16.0, -0.194, -0.208 },
+			{ Austerlitz, P5, 16.0, 0.168, 0.211 },
+			{ PlaceItalie, P6, 16.0, 0.193, 0.184 },
+			{ Montparnasse, P7, 16.0, -0.186, 0.148 },
+			{ TourEiffel, P7, 16.0, 0.182, 0.166 },
 			// Vers La Defense (avenue de la Grande Armee)
-			{ Etoile, P1, 22.0 },
-			{ P1, LaDefense, 22.0 },
+			{ Etoile, P1, 22.0, 0.194, 0.223 },
+			{ P1, LaDefense, 22.0, -0.196, -0.234 },
 			// Le peripherique
-			{ P1, P2, 24.0 }, { P2, P3, 24.0 }, { P3, P4, 24.0 }, { P4, P5, 24.0 },
-			{ P5, P6, 24.0 }, { P6, P7, 24.0 }, { P7, P8, 24.0 }, { P8, P1, 24.0 },
+			{ P1, P2, 24.0, 0.162, 0.174 }, { P2, P3, 24.0, 0.165, 0.181 }, { P3, P4, 24.0, 0.189, 0.163 }, { P4, P5, 24.0, 0.178, 0.154 },
+			{ P5, P6, 24.0, 0.162, 0.169 }, { P6, P7, 24.0, 0.174, 0.186 }, { P7, P8, 24.0, 0.187, 0.162 }, { P8, P1, 24.0, 0.174, 0.148 },
 		};
 		return Liste;
+	}
+
+	/** Le trace de chaque rue : une courbe (Bezier cubique) echantillonnee tous les ~10 m. */
+	struct FTrace
+	{
+		TArray<FVector2D> Points;
+		TArray<double> Cumul;   // longueur parcourue jusqu'a chaque point (m)
+		double Longueur = 0.0;
+		FVector2D Min, Max;     // boite englobante
+	};
+
+	const TArray<FTrace>& Traces()
+	{
+		static TArray<FTrace> Liste;
+		if (Liste.Num() > 0)
+		{
+			return Liste;
+		}
+		for (const FRue& R : Rues())
+		{
+			FTrace T;
+			const FVector2D A = Noeuds[R.A].P, B = Noeuds[R.B].P;
+			const FVector2D D = B - A;
+			const double L = D.Size();
+			const FVector2D U = D / L;
+			const FVector2D N(-U.Y, U.X);
+			const FVector2D C1 = A + D / 3.0 + N * (R.K1 * L);
+			const FVector2D C2 = A + D * (2.0 / 3.0) + N * (R.K2 * L);
+			const int32 Nb = FMath::Max(4, static_cast<int32>(L / 10.0));
+			T.Min = FVector2D(TNumericLimits<double>::Max(), TNumericLimits<double>::Max());
+			T.Max = -T.Min;
+			for (int32 i = 0; i <= Nb; ++i)
+			{
+				const double t = static_cast<double>(i) / Nb;
+				const double m = 1.0 - t;
+				const FVector2D P = A * (m * m * m) + C1 * (3.0 * m * m * t) + C2 * (3.0 * m * t * t) + B * (t * t * t);
+				T.Cumul.Add(T.Points.Num() > 0 ? T.Cumul.Last() + FVector2D::Distance(T.Points.Last(), P) : 0.0);
+				T.Points.Add(P);
+				T.Min = FVector2D(FMath::Min(T.Min.X, P.X), FMath::Min(T.Min.Y, P.Y));
+				T.Max = FVector2D(FMath::Max(T.Max.X, P.X), FMath::Max(T.Max.Y, P.Y));
+			}
+			T.Longueur = T.Cumul.Last();
+			Liste.Add(T);
+		}
+		return Liste;
+	}
+
+	double LongueurRue(int32 Rue) { return Traces()[Rue].Longueur; }
+
+	/** Point et direction de la rue a une distance s (m) de son debut. */
+	void Echantillonner(int32 Rue, double s, FVector2D& P, FVector2D& Dir)
+	{
+		const FTrace& T = Traces()[Rue];
+		s = FMath::Clamp(s, 0.0, T.Longueur);
+		int32 i = 0;
+		while (i + 2 < T.Points.Num() && T.Cumul[i + 1] < s)
+		{
+			++i;
+		}
+		const double Troncon = FMath::Max(T.Cumul[i + 1] - T.Cumul[i], 0.001);
+		const double a = (s - T.Cumul[i]) / Troncon;
+		P = T.Points[i] + (T.Points[i + 1] - T.Points[i]) * a;
+		Dir = (T.Points[i + 1] - T.Points[i]).GetSafeNormal();
+	}
+
+	/** Point a une distance donnee d'un noeud, sur une rue qui en part, et direction en s'eloignant du noeud. */
+	void Sortie(int32 Rue, int32 Noeud, double Distance, FVector2D& P, FVector2D& Dir)
+	{
+		if (Rues()[Rue].A == Noeud)
+		{
+			Echantillonner(Rue, Distance, P, Dir);
+		}
+		else
+		{
+			Echantillonner(Rue, LongueurRue(Rue) - Distance, P, Dir);
+			Dir = -Dir;
+		}
+	}
+
+	float LacetDe(const FVector2D& Dir)
+	{
+		return static_cast<float>(FMath::RadiansToDegrees(FMath::Atan2(-Dir.Y, Dir.X)));
 	}
 
 	/** La Seine. */
@@ -174,8 +259,8 @@ namespace
 		{ 34, 0.3 }, { 36, 0.6 }, { 38, 0.4 }, { 39, 0.7 }, { 41, 0.5 }, { 8, 0.6 }, { 12, 0.5 },
 	};
 
-	/** Immeubles du pack City Sample Buildings. */
-	const TCHAR* const ImmeublesClassiques[] = {
+	/** Tous les batiments complets du pack City Sample Buildings (les tours vont a La Defense). */
+	const TCHAR* const ModelesImmeubles[] = {
 		TEXT("Kit_Ref_Bldg/LevelInstance/BPP_CHA_Ref_N1"),
 		TEXT("Kit_Ref_Bldg/LevelInstance/BPP_CHB_Ref_A1_N1"),
 		TEXT("Kit_Ref_Bldg/LevelInstance/BPP_CHC_Ref_A1_N1"),
@@ -184,25 +269,43 @@ namespace
 		TEXT("Kit_Ref_Bldg/LevelInstance/BPP_CHF_Ref_A1_N1"),
 		TEXT("Kit_Ref_Bldg/LevelInstance/BPP_CHH_Ref_A1_N1"),
 		TEXT("Kit_Ref_Bldg/LevelInstance/BPP_CHI_Ref_A1_N1"),
+		TEXT("Kit_Ref_Bldg/LevelInstance/BPP_NYAA_Ref_N1"),
+		TEXT("Kit_Ref_Bldg/LevelInstance/BPP_NYAB_Ref_N1"),
+		TEXT("Kit_Ref_Bldg/LevelInstance/BPP_NYAC_Ref_N1"),
+		TEXT("Kit_Ref_Bldg/LevelInstance/BPP_NYAD_Ref_N1"),
+		TEXT("Kit_Ref_Bldg/LevelInstance/BPP_NYAE_Ref_N1"),
+		TEXT("Kit_Ref_Bldg/LevelInstance/BPP_NYAF_Ref_N1"),
+		TEXT("Kit_Ref_Bldg/LevelInstance/BPP_NYG_Ref_N1"),
+		TEXT("Kit_Ref_Bldg/LevelInstance/BPP_NYH_Ref_N1"),
+		TEXT("Kit_Ref_Bldg/LevelInstance/BPP_SFA_Ref_N1"),
+		TEXT("Kit_Ref_Bldg/LevelInstance/BPP_SFB_Ref_N1"),
+		TEXT("Kit_Ref_Bldg/LevelInstance/BPP_SFC_Ref_N1"),
+		TEXT("Kit_Ref_Bldg/LevelInstance/BPP_SFD_Ref_N1"),
+		TEXT("Kit_Ref_Bldg/LevelInstance/BPP_SFE_Ref_N1"),
+		TEXT("Kit_Ref_Bldg/LevelInstance/BPP_SFJ_Ref_N1"),
 		TEXT("Kit_Hero_Bldg/LevelInstance/BPP_Bldg_Hero_CHA_A01_N1"),
 		TEXT("Kit_Hero_Bldg/LevelInstance/BPP_Bldg_Hero_CHC_BlockThreeBuilding_A01_N1"),
 		TEXT("Kit_Hero_Bldg/LevelInstance/BPP_Bldg_Hero_CHH_N1"),
 		TEXT("Kit_Hero_Bldg/LevelInstance/BPP_Bldg_Hero_Mid_CHG_Long_A01_N1"),
-	};
-	const TCHAR* const ImmeublesModernes[] = {
+		TEXT("Kit_Hero_Bldg/LevelInstance/BPP_Bldg_Hero_Low_SFD_Long_N1"),
+		TEXT("Kit_Hero_Bldg/LevelInstance/BPP_Bldg_Hero_Mid_SFA_Triangle_N1"),
+		TEXT("Kit_Hero_Bldg/LevelInstance/BPP_Bldg_Hero_Mid_SFC_Triangle_N1"),
+		TEXT("Kit_Hero_Bldg/LevelInstance/BPP_Bldg_Hero_Mid_SFE_C01_N1"),
+		TEXT("Kit_Hero_Bldg/LevelInstance/BPP_Bldg_Hero_SFB_N1"),
+		TEXT("Kit_Hero_Bldg/LevelInstance/BPP_Bldg_Hero_Mid_NYG_Modern_A01_N1"),
+		TEXT("Kit_Hero_Bldg/LevelInstance/BPP_Bldg_Hero_Mid_NYG_Triangle_B01_N1"),
+		TEXT("Kit_Hero_Bldg/LevelInstance/BPP_Bldg_Hero_NYG_Modern_Square_A01_N1"),
 		TEXT("Kit_Hero_Bldg/LevelInstance/BPP_Bldg_Hero_Tower_CHC_A01_N1"),
 		TEXT("Kit_Hero_Bldg/LevelInstance/BPP_Bldg_Hero_Tower_CHC_CHD_Modern_A01_N1"),
 		TEXT("Kit_Hero_Bldg/LevelInstance/BPP_Bldg_Hero_Tower_CHE_B01_N1"),
 		TEXT("Kit_Hero_Bldg/LevelInstance/BPP_Bldg_Hero_Tower_CHJ_A01_N1"),
 		TEXT("Kit_Hero_Bldg/LevelInstance/BPP_Bldg_Hero_Tower_CHJ_B01_N1"),
 		TEXT("Kit_Hero_Bldg/LevelInstance/BPP_Bldg_Hero_Tower_SFJ_A01_N1"),
-		TEXT("Kit_Hero_Bldg/LevelInstance/BPP_Bldg_Hero_NYG_Modern_Square_A01_N1"),
-		TEXT("Kit_Hero_Bldg/LevelInstance/BPP_Bldg_Hero_Mid_NYG_Modern_A01_N1"),
-		TEXT("Kit_Ref_Bldg/LevelInstance/BPP_NYG_Ref_N1"),
-		TEXT("Kit_Ref_Bldg/LevelInstance/BPP_NYH_Ref_N1"),
-		TEXT("Kit_Ref_Bldg/LevelInstance/BPP_SFJ_Ref_N1"),
+		TEXT("Kit_Hero_Bldg/LevelInstance/BPP_Hero_SFJ_C01_N1"),
 		TEXT("Kit_Hero_Bldg/LevelInstance/BPP_SFD_RoundSplitTower_N1"),
 	};
+	/** Hauteur maximale des immeubles dans Paris (m) : au-dela, ils vont a La Defense. */
+	constexpr double HauteurParis = 45.0;
 
 	constexpr double M = 100.0;                // 1 m en cm
 	constexpr double Trottoir = 5.0;           // largeur des trottoirs (m)
@@ -255,13 +358,26 @@ namespace
 	{
 		double Min = TNumericLimits<double>::Max();
 		const TArray<FRue>& Liste = Rues();
+		const TArray<FTrace>& Tr = Traces();
 		for (int32 i = 0; i < Liste.Num(); ++i)
 		{
 			if (i == Exclue)
 			{
 				continue;
 			}
-			Min = FMath::Min(Min, DistanceSegment(P, Pos(Liste[i].A), Pos(Liste[i].B)) - Liste[i].Largeur * 0.5);
+			const FTrace& T = Tr[i];
+			const double DemiL = Liste[i].Largeur * 0.5;
+			// Rapide : si la boite de la rue est deja plus loin que le minimum trouve, on passe
+			const double DX = FMath::Max3(T.Min.X - P.X, 0.0, P.X - T.Max.X);
+			const double DY = FMath::Max3(T.Min.Y - P.Y, 0.0, P.Y - T.Max.Y);
+			if (FMath::Sqrt(DX * DX + DY * DY) - DemiL >= Min)
+			{
+				continue;
+			}
+			for (int32 k = 0; k + 1 < T.Points.Num(); ++k)
+			{
+				Min = FMath::Min(Min, DistanceSegment(P, T.Points[k], T.Points[k + 1]) - DemiL);
+			}
 		}
 		return Min;
 	}
@@ -631,8 +747,9 @@ void AGenerateurVille::ConstruireSeine()
 
 void AGenerateurVille::ConstruireRoutes()
 {
-	UInstancedStaticMeshComponent* Bitume = Couche(Cube, FLinearColor(0.035f, 0.035f, 0.038f), true);
-	UInstancedStaticMeshComponent* BitumeRond = Couche(Cylindre, FLinearColor(0.035f, 0.035f, 0.038f), true);
+	const FLinearColor Noir(0.035f, 0.035f, 0.038f);
+	UInstancedStaticMeshComponent* Bitume = Couche(Cube, Noir, true);
+	UInstancedStaticMeshComponent* BitumeRond = Couche(Cylindre, Noir, true);
 	UInstancedStaticMeshComponent* Trott = Couche(Cube, FLinearColor(0.42f, 0.40f, 0.37f), true);
 	UInstancedStaticMeshComponent* Ligne = Couche(Cube, FLinearColor(0.85f, 0.85f, 0.82f), false);
 	UInstancedStaticMeshComponent* Parapet = Couche(Cube, FLinearColor(0.55f, 0.50f, 0.42f), true);
@@ -643,26 +760,34 @@ void AGenerateurVille::ConstruireRoutes()
 	for (int32 Index = 0; Index < Liste.Num(); ++Index)
 	{
 		const FRue& R = Liste[Index];
-		const FVector2D A = Pos(R.A), B = Pos(R.B);
-		const FVector2D Dir = (B - A).GetSafeNormal();
-		const FVector2D Gauche(-Dir.Y, Dir.X);
-		const double L = FVector2D::Distance(A, B);
-		const float Lacet = static_cast<float>(FMath::RadiansToDegrees(FMath::Atan2(-Dir.Y, Dir.X)));
+		const FTrace& T = Traces()[Index];
 		const double DemiL = R.Largeur * 0.5;
 
-		// La chaussee (dessus a +3 cm)
-		Pave(Bitume, Monde((A + B) * 0.5, -7.0), FVector(L * M, R.Largeur * M, 20.0), Lacet);
+		// La chaussee : un pave par troncon (dessus a +3 cm), et un disque a chaque jointure pour boucher les virages
+		for (int32 k = 0; k + 1 < T.Points.Num(); ++k)
+		{
+			const FVector2D A = T.Points[k], B = T.Points[k + 1];
+			const FVector2D Dir = (B - A).GetSafeNormal();
+			Pave(Bitume, Monde((A + B) * 0.5, -7.0), FVector((FVector2D::Distance(A, B) + 0.3) * M, R.Largeur * M, 20.0), LacetDe(Dir));
+			if (k > 0)
+			{
+				Pave(BitumeRond, Monde(A, -7.5), FVector(R.Largeur * M, R.Largeur * M, 20.0));
+			}
+		}
 
 		const double Debut = RayonCarrefour(R.A) + 2.0;
-		const double Fin = L - RayonCarrefour(R.B) - 2.0;
+		const double Fin = T.Longueur - RayonCarrefour(R.B) - 2.0;
 
 		// Trottoirs (par morceaux, interrompus aux croisements et sur les ponts) + parapets des ponts
 		for (double s = Debut; s < Fin; s += 8.0)
 		{
 			const double Morceau = FMath::Min(8.0, Fin - s);
+			FVector2D Centre, Dir;
+			Echantillonner(Index, s + Morceau * 0.5, Centre, Dir);
+			const FVector2D Gauche(-Dir.Y, Dir.X);
 			for (int32 Cote = -1; Cote <= 1; Cote += 2)
 			{
-				const FVector2D P = A + Dir * (s + Morceau * 0.5) + Gauche * (Cote * (DemiL + Trottoir * 0.5));
+				const FVector2D P = Centre + Gauche * (Cote * (DemiL + Trottoir * 0.5));
 				if (DistanceAuxRues(P, Index) < 0.5 || DistanceAuxCarrefours(P) < 0.0)
 				{
 					continue;
@@ -670,23 +795,24 @@ void AGenerateurVille::ConstruireRoutes()
 				if (DistanceSeine(P) < LargeurSeine * 0.5 + 2.0)
 				{
 					// Sur un pont : un parapet au bord de la chaussee
-					const FVector2D Bord = A + Dir * (s + Morceau * 0.5) + Gauche * (Cote * (DemiL + 0.4));
-					Pave(Parapet, Monde(Bord, 55.0), FVector(Morceau * M, 0.6 * M, 110.0), Lacet);
+					const FVector2D Bord = Centre + Gauche * (Cote * (DemiL + 0.4));
+					Pave(Parapet, Monde(Bord, 55.0), FVector((Morceau + 0.4) * M, 0.6 * M, 110.0), LacetDe(Dir));
 					continue;
 				}
-				Pave(Trott, Monde(P, -5.0), FVector(Morceau * M, Trottoir * M, 40.0), Lacet);
+				Pave(Trott, Monde(P, -5.0), FVector((Morceau + 0.6) * M, Trottoir * M, 40.0), LacetDe(Dir));
 			}
 		}
 
-		// Ligne centrale en pointilles (double ligne continue sur les grandes avenues)
+		// Ligne centrale en pointilles
 		for (double s = Debut; s < Fin - 3.0; s += 9.0)
 		{
-			const FVector2D P = A + Dir * (s + 1.5);
+			FVector2D P, Dir;
+			Echantillonner(Index, s + 1.5, P, Dir);
 			if (DistanceAuxRues(P, Index) < 0.0)
 			{
 				continue;
 			}
-			Pave(Ligne, Monde(P, 4.0), FVector(3.0 * M, 0.15 * M, 2.0), Lacet);
+			Pave(Ligne, Monde(P, 4.0), FVector(3.0 * M, 0.15 * M, 2.0), LacetDe(Dir));
 		}
 	}
 
@@ -825,31 +951,32 @@ void AGenerateurVille::ConstruireImmeubles()
 {
 	struct FModele
 	{
+		FString Nom;
 		UClass* Classe = nullptr;
 		FVector Centre = FVector::ZeroVector; // centre de la boite par rapport a l'origine de l'acteur
 		FVector Taille = FVector::ZeroVector; // en m
 		double Bas = 0.0;                     // bas de la boite par rapport a l'origine (cm)
 	};
-	TArray<FModele> Classiques, Modernes;
+	TArray<FModele> Tous;
 
 	UWorld* W = GetWorld();
 	FActorSpawnParameters Parametres;
 	Parametres.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
 
 	// Mesure de chaque modele (pose une fois loin sous la carte, puis supprime)
-	auto Mesurer = [&](const TCHAR* Chemin, TArray<FModele>& Liste)
+	for (const TCHAR* Chemin : ModelesImmeubles)
 	{
 		const FString Nom = FPaths::GetBaseFilename(Chemin);
 		const FString Complet = FString::Printf(TEXT("/Game/CitySampleBuildings/Building/Library/%s.%s_C"), Chemin, *Nom);
 		UClass* Classe = LoadClass<AActor>(nullptr, *Complet);
 		if (!Classe)
 		{
-			return;
+			continue;
 		}
 		AActor* Essai = W->SpawnActor<AActor>(Classe, FVector(0.0, 0.0, -200000.0), FRotator::ZeroRotator, Parametres);
 		if (!Essai)
 		{
-			return;
+			continue;
 		}
 		FVector Origine, Etendue;
 		Essai->GetActorBounds(false, Origine, Etendue, true);
@@ -857,75 +984,112 @@ void AGenerateurVille::ConstruireImmeubles()
 		Essai->Destroy();
 		if (Etendue.X < 300.0 || Etendue.Y < 300.0 || Etendue.Z < 300.0)
 		{
-			return; // vide ou trop petit
+			continue; // vide ou trop petit
 		}
 		FModele Modele;
+		Modele.Nom = Nom;
 		Modele.Classe = Classe;
 		Modele.Centre = Origine - Racine;
 		Modele.Taille = Etendue * 2.0 / M;
 		Modele.Bas = Origine.Z - Etendue.Z - Racine.Z;
-		Liste.Add(Modele);
-	};
-	for (const TCHAR* Chemin : ImmeublesClassiques)
-	{
-		Mesurer(Chemin, Classiques);
+		Tous.Add(Modele);
 	}
-	for (const TCHAR* Chemin : ImmeublesModernes)
-	{
-		Mesurer(Chemin, Modernes);
-	}
-	NbModeles = Classiques.Num() + Modernes.Num();
+	NbModeles = Tous.Num();
 
-	// Au centre, des immeubles bas comme a Paris (on garde les moins hauts)
-	TArray<FModele> Bas = Classiques.FilterByPredicate([](const FModele& Mo) { return Mo.Taille.Z <= 60.0; });
-	if (Bas.Num() < 3)
+	// Paris : les immeubles pas trop hauts et pas trop massifs. La Defense : les tours et les plus hauts.
+	TArray<FModele> Paris, Defense;
+	for (const FModele& Mo : Tous)
 	{
-		Bas = Classiques;
-		Bas.Sort([](const FModele& X, const FModele& Y) { return X.Taille.Z < Y.Taille.Z; });
-		Bas.SetNum(FMath::Min(Bas.Num(), 5));
+		const bool bTour = Mo.Nom.Contains(TEXT("Tower")) || Mo.Taille.Z > HauteurParis;
+		if (bTour)
+		{
+			Defense.Add(Mo);
+		}
+		else if (FMath::Max(Mo.Taille.X, Mo.Taille.Y) < 90.0)
+		{
+			Paris.Add(Mo);
+		}
 	}
-	if (Bas.Num() == 0)
+	if (Paris.Num() < 6)
 	{
-		Bas = Modernes;
+		// Pas assez d'immeubles bas : on prend les 8 moins hauts
+		Paris = Tous;
+		Paris.Sort([](const FModele& X, const FModele& Y) { return X.Taille.Z < Y.Taille.Z; });
+		Paris.SetNum(FMath::Min(Paris.Num(), 8));
 	}
-	if (Modernes.Num() == 0)
+	if (Defense.Num() == 0)
 	{
-		Modernes = Classiques;
+		Defense = Tous;
 	}
-	if (Bas.Num() == 0)
+
+	// Fiche des modeles (a envoyer pour regler la ville) : Releves dans le dossier du projet
+	{
+		FString Fiche = TEXT("Modeles City Sample Buildings (largeur x profondeur x hauteur, en m)\n");
+		for (const FModele& Mo : Tous)
+		{
+			Fiche += FString::Printf(TEXT("%-52s %5.0f x %5.0f x %5.0f   %s\n"), *Mo.Nom, Mo.Taille.X, Mo.Taille.Y, Mo.Taille.Z,
+				Paris.ContainsByPredicate([&Mo](const FModele& X) { return X.Nom == Mo.Nom; }) ? TEXT("Paris") : TEXT("La Defense"));
+		}
+		FFileHelper::SaveStringToFile(Fiche, *(FPaths::ProjectDir() / TEXT("ModelesVille.txt")));
+	}
+	if (Paris.Num() == 0)
 	{
 		return;
 	}
 
+	// Tirage "en sac" : tous les modeles passent avant qu'un meme modele revienne, jamais deux fois de suite
 	FRandomStream Hasard(1871);
+	auto Tirer = [&Hasard](const TArray<FModele>& Liste, TArray<int32>& Sac, int32& Dernier) -> const FModele&
+	{
+		if (Sac.Num() == 0)
+		{
+			for (int32 i = 0; i < Liste.Num(); ++i)
+			{
+				Sac.Add(i);
+			}
+			for (int32 i = Sac.Num() - 1; i > 0; --i)
+			{
+				Sac.Swap(i, Hasard.RandRange(0, i));
+			}
+		}
+		int32 Choix = Sac.Pop();
+		if (Choix == Dernier && Sac.Num() > 0)
+		{
+			const int32 Autre = Sac.Pop();
+			Sac.Add(Choix);
+			Choix = Autre;
+		}
+		Dernier = Choix;
+		return Liste[Choix];
+	};
+	TArray<int32> SacParis, SacDefense;
+	int32 DernierParis = -1, DernierDefense = -1;
+
 	TArray<FRect> Poses;
 	const TArray<FRue>& Liste = Rues();
 
 	for (int32 Index = 0; Index < Liste.Num(); ++Index)
 	{
 		const FRue& R = Liste[Index];
-		const FVector2D A = Pos(R.A), B = Pos(R.B);
-		const FVector2D Dir = (B - A).GetSafeNormal();
-		const FVector2D Gauche(-Dir.Y, Dir.X);
-		const double L = FVector2D::Distance(A, B);
 		const double Debut = RayonCarrefour(R.A) + Trottoir + 4.0;
-		const double Fin = L - RayonCarrefour(R.B) - Trottoir - 4.0;
+		const double Fin = LongueurRue(Index) - RayonCarrefour(R.B) - Trottoir - 4.0;
 
 		for (int32 Cote = -1; Cote <= 1; Cote += 2)
 		{
 			double s = Debut;
 			while (s < Fin)
 			{
-				const FVector2D Ici = A + Dir * s;
+				FVector2D Ici, DirIci;
+				Echantillonner(Index, s, Ici, DirIci);
+				const FVector2D GaucheIci(-DirIci.Y, DirIci.X);
 				const bool bDefense = Ici.X < -2350.0 && Ici.Y > 900.0;
 				// Des immeubles dans Paris (a l'interieur du peripherique) et a La Defense, pas au-dela
-				if (!bDefense && !DansLaVille(Ici + Gauche * (Cote * (R.Largeur * 0.5 + 20.0))))
+				if (!bDefense && !DansLaVille(Ici + GaucheIci * (Cote * (R.Largeur * 0.5 + 20.0))))
 				{
 					s += 10.0;
 					continue;
 				}
-				const TArray<FModele>& Choix = bDefense ? Modernes : Bas;
-				const FModele& Mo = Choix[Hasard.RandRange(0, Choix.Num() - 1)];
+				const FModele& Mo = bDefense ? Tirer(Defense, SacDefense, DernierDefense) : Tirer(Paris, SacParis, DernierParis);
 
 				// Orientation : la facade la plus longue cote rue
 				const bool bTourner = Mo.Taille.Y > Mo.Taille.X;
@@ -933,14 +1097,19 @@ void AGenerateurVille::ConstruireImmeubles()
 				const double Profondeur = bTourner ? Mo.Taille.X : Mo.Taille.Y;
 				if (s + Largeur > Fin)
 				{
-					break;
+					s += 6.0;
+					continue;
 				}
 
+				// Le rectangle de l'immeuble, aligne sur la rue au milieu de sa facade (la rue peut tourner)
+				FVector2D Milieu, Dir;
+				Echantillonner(Index, s + Largeur * 0.5, Milieu, Dir);
+				const FVector2D Gauche(-Dir.Y, Dir.X);
 				FRect Rect;
 				Rect.Axe = Dir;
 				Rect.DemiL = Largeur * 0.5;
 				Rect.DemiP = Profondeur * 0.5;
-				Rect.Centre = A + Dir * (s + Largeur * 0.5) + Gauche * (Cote * (R.Largeur * 0.5 + Trottoir + 1.0 + Profondeur * 0.5));
+				Rect.Centre = Milieu + Gauche * (Cote * (R.Largeur * 0.5 + Trottoir + 1.0 + Profondeur * 0.5));
 
 				// Tout le rectangle doit etre libre (echantillonne en grille)
 				bool bLibre = true;
@@ -967,14 +1136,12 @@ void AGenerateurVille::ConstruireImmeubles()
 				}
 
 				// Pose : la boite du modele est centree sur le rectangle, le bas au sol
-				const float Lacet = static_cast<float>(FMath::RadiansToDegrees(FMath::Atan2(-Dir.Y, Dir.X))) + (bTourner ? 90.f : 0.f)
-					+ (Cote > 0 ? 180.f : 0.f);
+				const float Lacet = LacetDe(Dir) + (bTourner ? 90.f : 0.f) + (Cote > 0 ? 180.f : 0.f);
 				const FRotator Rotation(0.f, Lacet, 0.f);
 				const FVector Decalage = Rotation.RotateVector(FVector(Mo.Centre.X, Mo.Centre.Y, 0.0));
-				const FVector Position = Monde(Rect.Centre, -Mo.Bas) - Decalage;
 				FAPoser Place;
 				Place.Classe = Mo.Classe;
-				Place.Position = Position;
+				Place.Position = Monde(Rect.Centre, -Mo.Bas) - Decalage;
 				Place.Rotation = Rotation;
 				Place.Centre = Monde(Rect.Centre);
 				APoser.Add(Place);
@@ -1031,12 +1198,8 @@ void AGenerateurVille::PlanterArbresEtLampadaires()
 	for (int32 Index = 0; Index < Liste.Num(); ++Index)
 	{
 		const FRue& R = Liste[Index];
-		const FVector2D A = Pos(R.A), B = Pos(R.B);
-		const FVector2D Dir = (B - A).GetSafeNormal();
-		const FVector2D Gauche(-Dir.Y, Dir.X);
-		const double L = FVector2D::Distance(A, B);
 		const double Debut = RayonCarrefour(R.A) + 8.0;
-		const double Fin = L - RayonCarrefour(R.B) - 8.0;
+		const double Fin = LongueurRue(Index) - RayonCarrefour(R.B) - 8.0;
 		const bool bAvenue = R.Largeur >= 18.0 && R.Largeur < 24.0;   // platanes sur les avenues (pas sur le peripherique)
 		const bool bChampsElysees = Index == 0;
 
@@ -1047,7 +1210,9 @@ void AGenerateurVille::PlanterArbresEtLampadaires()
 			{
 				for (double s = Debut; s < Fin; s += 13.0)
 				{
-					const FVector2D P = A + Dir * s + Gauche * (Cote * (R.Largeur * 0.5 + Trottoir * 0.6));
+					FVector2D Centre, Dir;
+					Echantillonner(Index, s, Centre, Dir);
+					const FVector2D P = Centre + FVector2D(-Dir.Y, Dir.X) * (Cote * (R.Largeur * 0.5 + Trottoir * 0.6));
 					if (DistanceAuxRues(P, Index) < 2.0 || DistanceAuxCarrefours(P) < 2.0 || DistanceSeine(P) < LargeurSeine * 0.5 + 3.0)
 					{
 						continue;
@@ -1060,7 +1225,9 @@ void AGenerateurVille::PlanterArbresEtLampadaires()
 			// Lampadaires (decales par rapport aux arbres)
 			for (double s = Debut + 6.0; s < Fin; s += 32.0)
 			{
-				const FVector2D P = A + Dir * s + Gauche * (Cote * (R.Largeur * 0.5 + 0.8));
+				FVector2D Centre, Dir;
+				Echantillonner(Index, s, Centre, Dir);
+				const FVector2D P = Centre + FVector2D(-Dir.Y, Dir.X) * (Cote * (R.Largeur * 0.5 + 0.8));
 				if (DistanceAuxRues(P, Index) < 1.0 || DistanceAuxCarrefours(P) < 1.0)
 				{
 					continue;
@@ -1102,12 +1269,13 @@ void AGenerateurVille::CalculerItineraires()
 				break;
 			}
 			Fait[U] = true;
-			for (const FRue& R : Liste)
+			for (int32 i = 0; i < Liste.Num(); ++i)
 			{
+				const FRue& R = Liste[i];
 				const int32 V = R.A == U ? R.B : (R.B == U ? R.A : -1);
 				if (V >= 0)
 				{
-					D[V] = FMath::Min(D[V], D[U] + FVector2D::Distance(Pos(U), Pos(V)));
+					D[V] = FMath::Min(D[V], D[U] + LongueurRue(i));
 				}
 			}
 		}
@@ -1122,8 +1290,9 @@ void AGenerateurVille::PlacerPanneaux()
 	const TArray<FRue>& Liste = Rues();
 	for (int32 U = 0; U < NbNoeuds; ++U)
 	{
-		for (const FRue& R : Liste)
+		for (int32 IndexRue = 0; IndexRue < Liste.Num(); ++IndexRue)
 		{
+			const FRue& R = Liste[IndexRue];
 			const int32 V = R.A == U ? R.B : (R.B == U ? R.A : -1);
 			if (V < 0)
 			{
@@ -1131,7 +1300,7 @@ void AGenerateurVille::PlacerPanneaux()
 			}
 			// Les lieux pour lesquels cette rue est le plus court chemin depuis ce carrefour
 			TArray<TPair<double, int32>> Lieux;
-			const double Longueur = FVector2D::Distance(Pos(U), Pos(V));
+			const double Longueur = LongueurRue(IndexRue);
 			for (int32 T = 0; T < NbNoeuds; ++T)
 			{
 				if (T == U || !Noeuds[T].Nom)
@@ -1140,10 +1309,11 @@ void AGenerateurVille::PlacerPanneaux()
 				}
 				bool bMeilleure = true;
 				const double ParIci = Longueur + Distances[T][V];
-				for (const FRue& Autre : Liste)
+				for (int32 j = 0; j < Liste.Num(); ++j)
 				{
+					const FRue& Autre = Liste[j];
 					const int32 W2 = Autre.A == U ? Autre.B : (Autre.B == U ? Autre.A : -1);
-					if (W2 >= 0 && W2 != V && FVector2D::Distance(Pos(U), Pos(W2)) + Distances[T][W2] < ParIci - 1.0)
+					if (W2 >= 0 && j != IndexRue && LongueurRue(j) + Distances[T][W2] < ParIci - 1.0)
 					{
 						bMeilleure = false;
 						break;
@@ -1167,9 +1337,10 @@ void AGenerateurVille::PlacerPanneaux()
 			}
 
 			// Le panneau, a droite de la rue juste a la sortie du carrefour, tourne vers le carrefour
-			const FVector2D Dir = (Pos(V) - Pos(U)).GetSafeNormal();
+			FVector2D Axe, Dir;
+			Sortie(IndexRue, U, RayonCarrefour(U) + 6.0, Axe, Dir);
 			const FVector2D Droite(Dir.Y, -Dir.X);
-			const FVector2D P = Pos(U) + Dir * (RayonCarrefour(U) + 6.0) + Droite * (R.Largeur * 0.5 + 1.5);
+			const FVector2D P = Axe + Droite * (R.Largeur * 0.5 + 1.5);
 			if (DistanceSeine(P) < LargeurSeine * 0.5 + 2.0)
 			{
 				continue;
@@ -1216,7 +1387,7 @@ FTransform AGenerateurVille::DepartVers(int32 Noeud, int32 Vers) const
 		{
 			continue;
 		}
-		const double D = FVector2D::Distance(Pos(Noeud), Pos(V)) + (Distances.IsValidIndex(Vers) ? Distances[Vers][V] : 0.0);
+		const double D = LongueurRue(i) + (Distances.IsValidIndex(Vers) ? Distances[Vers][V] : 0.0);
 		if (D < MeilleureDistance)
 		{
 			MeilleureDistance = D;
@@ -1228,9 +1399,10 @@ FTransform AGenerateurVille::DepartVers(int32 Noeud, int32 Vers) const
 	{
 		return FTransform(Monde(Pos(Noeud), 80.0));
 	}
-	const FVector2D Dir = (Pos(Meilleur) - Pos(Noeud)).GetSafeNormal();
+	FVector2D Axe, Dir;
+	Sortie(IndexRue, Noeud, RayonCarrefour(Noeud) + 15.0, Axe, Dir);
 	const FVector2D Droite(Dir.Y, -Dir.X);
-	const FVector2D P = Pos(Noeud) + Dir * (RayonCarrefour(Noeud) + 15.0) + Droite * (Liste[IndexRue].Largeur * 0.25);
+	const FVector2D P = Axe + Droite * (Liste[IndexRue].Largeur * 0.25);
 	const float Lacet = static_cast<float>(FMath::RadiansToDegrees(FMath::Atan2(-Dir.Y, Dir.X)));
 	return FTransform(FRotator(0.f, Lacet, 0.f), Monde(P, 80.0));
 }
@@ -1250,9 +1422,10 @@ void AGenerateurVille::PlacerJeu()
 			continue;
 		}
 		const FRue& R = Liste[Index];
-		const FVector2D Dir = (Pos(R.B) - Pos(R.A)).GetSafeNormal();
+		FVector2D Axe, Dir;
+		Echantillonner(Index, LongueurRue(Index) * S.Y, Axe, Dir);
 		const FVector2D Droite(Dir.Y, -Dir.X);
-		const FVector2D P = Pos(R.A) + (Pos(R.B) - Pos(R.A)) * S.Y + Droite * (R.Largeur * 0.5 - 3.0);
+		const FVector2D P = Axe + Droite * (R.Largeur * 0.5 - 3.0);
 		const float Lacet = static_cast<float>(FMath::RadiansToDegrees(FMath::Atan2(-Dir.Y, Dir.X)));
 		W->SpawnActor<AStationService>(AStationService::StaticClass(), Monde(P, 3.0), FRotator(0.f, Lacet, 0.f), Parametres);
 	}
@@ -1263,8 +1436,8 @@ void AGenerateurVille::PlacerJeu()
 		{
 			continue;
 		}
-		const FRue& R = Liste[Index];
-		const FVector2D P = Pos(R.A) + (Pos(R.B) - Pos(R.A)) * J.Y;
+		FVector2D P, Dir;
+		Echantillonner(Index, LongueurRue(Index) * J.Y, P, Dir);
 		W->SpawnActor<AJerrican>(AJerrican::StaticClass(), Monde(P, 80.0), FRotator::ZeroRotator, Parametres);
 	}
 

@@ -228,6 +228,26 @@ void UPartieSubsystem::Tick(float DeltaTime)
 		return;
 	}
 
+	// Freinage renforce : les voitures du template freinent mollement. Quand on freine, on ajoute
+	// une deceleration (environ 0,9 g de plus) dans le sens oppose au mouvement.
+	if (!bTerminee)
+	{
+		if (APawn* Voiture = UGameplayStatics::GetPlayerPawn(Monde, 0))
+		{
+			UChaosVehicleMovementComponent* Mouvement = Voiture->FindComponentByClass<UChaosVehicleMovementComponent>();
+			UPrimitiveComponent* Corps = Cast<UPrimitiveComponent>(Voiture->GetRootComponent());
+			if (Mouvement && Corps && Corps->IsSimulatingPhysics())
+			{
+				const float Vitesse = Mouvement->GetForwardSpeed(); // cm/s, positif en marche avant
+				const float Frein = Mouvement->GetBrakeInput();
+				if (Frein > 0.05f && FMath::Abs(Vitesse) > 150.f)
+				{
+					Corps->AddForce(-Voiture->GetActorForwardVector() * FMath::Sign(Vitesse) * 900.f * Frein, NAME_None, true);
+				}
+			}
+		}
+	}
+
 	// Ecran d'arrivee : voiture bloquee, Entree (ou Espace) pour rejouer
 	if (bTerminee)
 	{

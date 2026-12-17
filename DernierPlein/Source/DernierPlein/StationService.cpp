@@ -2,6 +2,7 @@
 
 #include "FuelSubsystem.h"
 #include "Components/StaticMeshComponent.h"
+#include "Components/TextRenderComponent.h"
 #include "Engine/Engine.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
@@ -52,13 +53,45 @@ void AStationService::BeginPlay()
 {
 	Super::BeginPlay();
 
+	// Vert fluo : le disque se voit de loin, et ne se confond ni avec la route ni avec les objectifs (jaunes)
+	const FLinearColor VertFluo(0.15f, 1.f, 0.05f);
 	if (UMaterialInstanceDynamic* M = Zone->CreateAndSetMaterialInstanceDynamic(0))
 	{
-		M->SetVectorParameterValue(TEXT("Color"), FLinearColor(0.1f, 0.4f, 1.f));
+		M->SetVectorParameterValue(TEXT("Color"), VertFluo);
 	}
 	if (UMaterialInstanceDynamic* M = Pompe->CreateAndSetMaterialInstanceDynamic(0))
 	{
 		M->SetVectorParameterValue(TEXT("Color"), FLinearColor(1.f, 0.8f, 0.f));
+	}
+
+	// Une colonne verte de 25 m au-dessus de la pompe, pour reperer la station de loin
+	UStaticMeshComponent* Colonne = NewObject<UStaticMeshComponent>(this, TEXT("Colonne"));
+	Colonne->SetStaticMesh(Zone->GetStaticMesh());
+	Colonne->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	Colonne->SetCastShadow(false);
+	Colonne->SetupAttachment(Racine);
+	Colonne->SetRelativeLocation(FVector(0.f, Rayon + 80.f, 1250.f + 180.f));
+	Colonne->SetRelativeScale3D(FVector(0.8f, 0.8f, 25.f));
+	Colonne->RegisterComponent();
+	AddInstanceComponent(Colonne);
+	if (UMaterialInstanceDynamic* M = Colonne->CreateAndSetMaterialInstanceDynamic(0))
+	{
+		M->SetVectorParameterValue(TEXT("Color"), VertFluo);
+	}
+
+	// "ESSENCE" ecrit au-dessus de la pompe, des deux cotes
+	for (int32 Face = 0; Face < 2; ++Face)
+	{
+		UTextRenderComponent* Ecrit = NewObject<UTextRenderComponent>(this);
+		Ecrit->SetupAttachment(Racine);
+		Ecrit->RegisterComponent();
+		AddInstanceComponent(Ecrit);
+		Ecrit->SetText(FText::FromString(TEXT("ESSENCE")));
+		Ecrit->SetTextRenderColor(FColor(40, 255, 20));
+		Ecrit->SetHorizontalAlignment(EHTA_Center);
+		Ecrit->SetVerticalAlignment(EVRTA_TextCenter);
+		Ecrit->SetWorldSize(70.f);
+		Ecrit->SetRelativeLocationAndRotation(FVector(Face == 0 ? 40.f : -40.f, Rayon + 80.f, 260.f), FRotator(0.f, Face == 0 ? 0.f : 180.f, 0.f));
 	}
 }
 

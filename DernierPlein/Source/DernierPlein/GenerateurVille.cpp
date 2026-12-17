@@ -1141,7 +1141,10 @@ void AGenerateurVille::ConstruireImmeubles()
 				const FVector Decalage = Rotation.RotateVector(FVector(Mo.Centre.X, Mo.Centre.Y, 0.0));
 				FAPoser Place;
 				Place.Classe = Mo.Classe;
-				Place.Position = Monde(Rect.Centre, -Mo.Bas) - Decalage;
+				// Hauteur : l'origine des batiments du pack est au niveau de la rue. Certains ont des parties sous la rue
+				// (fondations) : on ne s'en sert donc pas pour les poser, sinon ils flottent. Legerement enfonces (30 cm).
+				const double Z = (Mo.Bas < 0.0 ? 0.0 : -Mo.Bas) - 30.0;
+				Place.Position = Monde(Rect.Centre, Z) - Decalage;
 				Place.Rotation = Rotation;
 				Place.Centre = Monde(Rect.Centre);
 				APoser.Add(Place);

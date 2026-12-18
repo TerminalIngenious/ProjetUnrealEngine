@@ -1854,11 +1854,22 @@ void AGenerateurVille::ConstruireImmeubles()
 		}
 		FBox Boite(ForceInit);
 		int32 NbMorceaux = 0;
+		// Les morceaux du batiment, y compris ceux des acteurs enfants (rez-de-chaussee, devantures...)
 		TArray<UStaticMeshComponent*> Meshes;
 		Essai->GetComponents(Meshes);
+		TArray<AActor*> Enfants;
+		Essai->GetAttachedActors(Enfants, true, true);
+		for (AActor* Enfant : Enfants)
+		{
+			TArray<UStaticMeshComponent*> MeshesEnfant;
+			Enfant->GetComponents(MeshesEnfant);
+			Meshes.Append(MeshesEnfant);
+		}
 		for (UStaticMeshComponent* Mesh : Meshes)
 		{
-			if (!Mesh->GetStaticMesh())
+			// Pas les aides invisibles (volumes, occulteurs, morceaux d'edition) : elles descendent parfois
+			// sous le trottoir et faisaient flotter l'immeuble
+			if (!Mesh->GetStaticMesh() || !Mesh->IsVisible() || Mesh->IsEditorOnly())
 			{
 				continue;
 			}
@@ -1877,6 +1888,10 @@ void AGenerateurVille::ConstruireImmeubles()
 			}
 			Boite += B;
 			++NbMorceaux;
+		}
+		for (AActor* Enfant : Enfants)
+		{
+			Enfant->Destroy();
 		}
 		Essai->Destroy();
 		if (!Boite.IsValid || Boite.GetSize().X < 300.0 || Boite.GetSize().Y < 300.0 || Boite.GetSize().Z < 300.0)
@@ -2114,7 +2129,7 @@ void AGenerateurVille::ConstruireImmeubles()
 						const FVector Decalage = Rotation.RotateVector(FVector(Mo.Centre.X, Mo.Centre.Y, 0.0));
 						FAPoser Place;
 						Place.Classe = Mo.Classe;
-						Place.Position = Monde(Rect.Centre, -Mo.Bas - 30.0) - Decalage;
+						Place.Position = Monde(Rect.Centre, -Mo.Bas - 45.0) - Decalage; // enfonce de 45 cm : le pied est sous le trottoir (+15 cm)
 						Place.Rotation = Rotation;
 						Place.Centre = Monde(Rect.Centre);
 						Place.Echelle = static_cast<float>(Mo.Echelle);

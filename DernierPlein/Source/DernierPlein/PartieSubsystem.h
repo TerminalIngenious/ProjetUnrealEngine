@@ -100,6 +100,9 @@ private:
 	FString TexteBanniere;
 	float BanniereRestante = 0.f;
 
+	/** Flou de mouvement actuel (0 a 1), lisse. */
+	float Flou = 0.f;
+
 	TSharedPtr<SWidget> Interface;
 	TSharedPtr<SWidget> EcranFin;
 	TWeakObjectPtr<UGameViewportClient> Viewport;

@@ -9,6 +9,7 @@
 #include "VoyageReel.h"
 #include "GenerateurVille.h"
 #include "ChaosVehicleMovementComponent.h"
+#include "Camera/CameraComponent.h"
 #include "Components/PrimitiveComponent.h"
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
@@ -267,6 +268,25 @@ void UPartieSubsystem::Tick(float DeltaTime)
 				if (Frein > 0.05f && FMath::Abs(Vitesse) > 150.f)
 				{
 					Corps->AddForce(-Voiture->GetActorForwardVector() * FMath::Sign(Vitesse) * 900.f * Frein, NAME_None, true);
+				}
+
+				// Flou de mouvement : rien en ville a petite vitesse, puis de plus en plus fort (courbe qui s'accelere)
+				// jusqu'a ~180 km/h. Applique sur la camera de la voiture (passe devant les reglages de la map).
+				const float Kmh = FMath::Abs(Vitesse) * 0.036f;
+				const float T = FMath::Clamp((Kmh - 25.f) / 155.f, 0.f, 1.f);
+				Flou = FMath::FInterpTo(Flou, FMath::Pow(T, 1.6f), DeltaTime, 4.f);
+				TArray<UCameraComponent*> Cameras;
+				Voiture->GetComponents(Cameras);
+				for (UCameraComponent* Camera : Cameras)
+				{
+					FPostProcessSettings& Reglages = Camera->PostProcessSettings;
+					Reglages.bOverride_MotionBlurAmount = true;
+					Reglages.MotionBlurAmount = Flou;
+					Reglages.bOverride_MotionBlurMax = true;
+					Reglages.MotionBlurMax = 0.5f + 9.5f * Flou; // en % de l'ecran
+					Reglages.bOverride_MotionBlurTargetFPS = true;
+					Reglages.MotionBlurTargetFPS = 30;
+					Camera->PostProcessBlendWeight = 1.f;
 				}
 			}
 		}

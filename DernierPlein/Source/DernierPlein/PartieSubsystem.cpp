@@ -878,10 +878,15 @@ void UPartieSubsystem::ConduiteArcade(APawn* Voiture, UChaosVehicleMovementCompo
 	const float Gaz = Mouvement->GetThrottleInput();
 	const float Volant = VolantApplique;
 
-	// Touche de drift : Shift gauche (ou gachette droite de manette), a partir de ~30 km/h
+	// Touche de drift : Espace, a partir de ~30 km/h. Le frein a main du template (aussi sur Espace) est
+	// coupe pendant le drift, sinon il bloquerait les roues et arreterait la voiture.
 	APlayerController* PC = UGameplayStatics::GetPlayerController(Monde, 0);
-	const bool bTouche = PC && (PC->IsInputKeyDown(EKeys::LeftShift) || PC->IsInputKeyDown(EKeys::Gamepad_RightShoulder));
+	const bool bTouche = PC && PC->IsInputKeyDown(EKeys::SpaceBar);
 	bDrift = bTouche && bAuSol && !bPanne && Vitesse > 850.f;
+	if (bDrift)
+	{
+		Mouvement->SetHandbrakeInput(false);
+	}
 
 	if (bAuSol && !bPanne)
 	{

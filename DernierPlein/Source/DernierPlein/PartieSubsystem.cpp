@@ -287,6 +287,15 @@ void UPartieSubsystem::Tick(float DeltaTime)
 					Reglages.bOverride_MotionBlurTargetFPS = true;
 					Reglages.MotionBlurTargetFPS = 30;
 					Camera->PostProcessBlendWeight = 1.f;
+
+					// FOV qui s'elargit avec la vitesse : +18 degres a 200 km/h
+					if (FovBase < 0.f)
+					{
+						FovBase = Camera->FieldOfView;
+					}
+					const float V = FMath::Clamp(Kmh / 200.f, 0.f, 1.f);
+					const float CibleFov = FovBase + 18.f * V * V * (3.f - 2.f * V);
+					Camera->SetFieldOfView(FMath::FInterpTo(Camera->FieldOfView, CibleFov, DeltaTime, 3.f));
 				}
 			}
 		}

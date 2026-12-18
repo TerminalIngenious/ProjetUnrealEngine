@@ -2078,6 +2078,10 @@ void AGenerateurVille::ConstruireImmeubles()
 		P = A + Dir * s;
 	};
 
+	// Socle sous chaque immeuble : les modeles du pack (surtout les immeubles new-yorkais) s'arretent un peu
+	// au-dessus du niveau de la rue, on voyait le jour dessous. Un socle de pierre en retrait bouche cet espace.
+	UInstancedStaticMeshComponent* Socle = Couche(Cube, FLinearColor(0.30f, 0.29f, 0.27f), true);
+
 	if (Paris.Num() > 0)
 	{
 		for (const FVoie& Voie : Voies)
@@ -2135,6 +2139,8 @@ void AGenerateurVille::ConstruireImmeubles()
 						Place.Echelle = static_cast<float>(Mo.Echelle);
 						APoser.Add(Place);
 						Ajouter(Rect);
+						// Socle de -20 cm a +3,2 m, 40 cm en retrait des facades (cache derriere elles plus haut)
+						Pave(Socle, Monde(Rect.Centre, 150.0), FVector(FMath::Max(Largeur - 0.8, 1.0) * M, FMath::Max(Profondeur - 0.8, 1.0) * M, 340.0), LacetDe(Dir));
 						s += Largeur + Hasard.FRandRange(0.3, 1.2);
 						bPose = true;
 					}

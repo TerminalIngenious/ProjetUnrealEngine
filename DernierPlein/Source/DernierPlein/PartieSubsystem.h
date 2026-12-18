@@ -103,6 +103,9 @@ private:
 	/** Flou de mouvement actuel (0 a 1), lisse. */
 	float Flou = 0.f;
 
+	/** FOV de la camera a l'arret (lu au premier passage). */
+	float FovBase = -1.f;
+
 	TSharedPtr<SWidget> Interface;
 	TSharedPtr<SWidget> EcranFin;
 	TWeakObjectPtr<UGameViewportClient> Viewport;

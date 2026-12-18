@@ -3,6 +3,8 @@
 #include "FuelSubsystem.h"
 #include "Jerrican.h"
 #include "PartieSubsystem.h"
+#include "Carrosserie.h"
+#include "ChaosVehicleMovementComponent.h"
 #include "StationService.h"
 #include "Camera/PlayerCameraManager.h"
 #include "Components/DirectionalLightComponent.h"
@@ -1002,6 +1004,21 @@ namespace
 				DessinerIcone(Out, Layer + 6, Geo, P, I.Type);
 			}
 
+			// Voitures de la circulation : petits points gris fonce
+			if (V)
+			{
+				TArray<FVector2D> Autos;
+				V->PositionsCirculation(Autos);
+				for (const FVector2D& A : Autos)
+				{
+					const FVector2f PA = Ecran(A);
+					if ((PA - C).Size() < R - 6.f)
+					{
+						Boite(Out, Layer + 5, Geo, PA, 4.f, Petit.Get(), FLinearColor(0.22f, 0.22f, 0.24f));
+					}
+				}
+			}
+
 			// Objectif : pastille jaune, ramenee sur le bord du cercle s'il est loin
 			FVector2D Cible;
 			if (V && V->PositionObjectif(Cible))
@@ -1293,6 +1310,7 @@ void AGenerateurVille::BeginPlay()
 	PlacerPanneaux();
 	PlacerLimitations();
 	PlacerJeu();
+	CreerCirculation();
 	CreerAffichage();
 
 	Message(FString::Printf(TEXT("Ville : %d immeubles a poser (%d modeles du pack trouves)"), APoser.Num(), NbModeles),
@@ -2904,6 +2922,7 @@ void AGenerateurVille::Tick(float DeltaSeconds)
 	PoserImmeubles();
 	MettreAJourVisibilite();
 	CasserObjets(DeltaSeconds);
+	MettreAJourCirculation(DeltaSeconds);
 }
 
 void AGenerateurVille::MettreAJourVisibilite()
@@ -3064,4 +3083,356 @@ bool AGenerateurVille::PositionObjectif(FVector2D& Out) const
 	}
 	Out = Pos(Parcours[Objectif]);
 	return true;
+}
+
+// =============================================================================================
+// Circulation
+// =============================================================================================
+
+namespace
+{
+	/** Les voitures de la circulation (pour le test : les memes que celles du joueur). */
+	struct FModeleAuto
+	{
+		const TCHAR* Classe;
+		const TCHAR* Dossier;       // modele 3D pose dessus (nullptr = voiture du template)
+		const TCHAR* RouesForcees;
+		float TourEnPlus;
+	};
+	const FModeleAuto ModelesAutos[] = {
+		{ TEXT("/Game/VehicleTemplate/Blueprints/SportsCar/BP_VehicleAdvSportsCar.BP_VehicleAdvSportsCar_C"), TEXT("/Game/Vehicles/ClioV6"), TEXT(""), 180.f },
+		{ TEXT("/Game/VehicleTemplate/Blueprints/SportsCar/BP_VehicleAdvSportsCar.BP_VehicleAdvSportsCar_C"), nullptr, TEXT(""), 0.f },
+		{ TEXT("/Game/VehicleTemplate/Blueprints/SportsCar/BP_VehicleAdvSportsCar.BP_VehicleAdvSportsCar_C"), TEXT("/Game/Vehicles/Twingo"), TEXT("Object_2,Object_3"), 0.f },
+		{ TEXT("/Game/VehicleTemplate/Blueprints/OffroadCar/BP_VehicleAdvOffroadCar.BP_VehicleAdvOffroadCar_C"), nullptr, TEXT(""), 0.f },
+	};
+	constexpr int32 NbModelesAutos = static_cast<int32>(UE_ARRAY_COUNT(ModelesAutos));
+	constexpr int32 NbAutos = 28;
+	constexpr double VitesseCarrefour = 30.0; // km/h dans les carrefours et ronds-points
+
+	void Cumuler(const TArray<FVector2D>& Points, TArray<double>& Cumul)
+	{
+		Cumul.Reset();
+		for (int32 i = 0; i < Points.Num(); ++i)
+		{
+			Cumul.Add(i == 0 ? 0.0 : Cumul.Last() + FVector2D::Distance(Points[i - 1], Points[i]));
+		}
+	}
+}
+
+void AGenerateurVille::TrajetRue(FAuto& Voiture, int32 IndexRue, int32 SensRue) const
+{
+	const FRue& R = Rues()[IndexRue];
+	const double Longueur = LongueurRue(IndexRue);
+	const int32 De = SensRue > 0 ? R.A : R.B;
+	const int32 Vers = SensRue > 0 ? R.B : R.A;
+	const double Debut = FMath::Min(RayonCarrefour(De) + 2.0, Longueur * 0.45);
+	const double Fin = FMath::Max(Longueur - RayonCarrefour(Vers) - 2.0, Longueur * 0.55);
+	const double Voie = R.Largeur * 0.25; // milieu de la moitie droite de la chaussee
+
+	Voiture.Chemin.Reset();
+	for (double s = Debut; ; s += 10.0)
+	{
+		const double Ici = FMath::Min(s, Fin);
+		FVector2D P, D;
+		Echantillonner(IndexRue, SensRue > 0 ? Ici : Longueur - Ici, P, D);
+		if (SensRue < 0)
+		{
+			D = -D;
+		}
+		Voiture.Chemin.Add(P + FVector2D(D.Y, -D.X) * Voie);
+		if (Ici >= Fin)
+		{
+			break;
+		}
+	}
+	if (Voiture.Chemin.Num() < 2)
+	{
+		Voiture.Chemin.Add(Voiture.Chemin.Last() + FVector2D(0.1, 0.0));
+	}
+	Cumuler(Voiture.Chemin, Voiture.Cumul);
+	Voiture.Avance = 0.0;
+	Voiture.Segment = 0;
+	Voiture.bCarrefour = false;
+	Voiture.Rue = IndexRue;
+	Voiture.Sens = SensRue;
+}
+
+void AGenerateurVille::TrajetCarrefour(FAuto& Voiture)
+{
+	const FRue& R = Rues()[Voiture.Rue];
+	const int32 Noeud = Voiture.Sens > 0 ? R.B : R.A;
+
+	// Prochaine rue au hasard parmi celles qui partent de ce carrefour (demi-tour seulement en cul-de-sac)
+	TArray<FIntPoint> Choix;
+	const TArray<FRue>& Liste = Rues();
+	for (int32 i = 0; i < Liste.Num(); ++i)
+	{
+		if (i != Voiture.Rue && (Liste[i].A == Noeud || Liste[i].B == Noeud))
+		{
+			Choix.Add(FIntPoint(i, Liste[i].A == Noeud ? 1 : -1));
+		}
+	}
+	if (Choix.Num() == 0)
+	{
+		Choix.Add(FIntPoint(Voiture.Rue, -Voiture.Sens));
+	}
+	const FIntPoint Suite = Choix[HasardCirculation.RandRange(0, Choix.Num() - 1)];
+
+	FAuto Essai;
+	TrajetRue(Essai, Suite.X, Suite.Y);
+	const FVector2D Q0 = Voiture.Chemin.Last();
+	const FVector2D D0 = (Voiture.Chemin.Last() - Voiture.Chemin[Voiture.Chemin.Num() - 2]).GetSafeNormal();
+	const FVector2D Q1 = Essai.Chemin[0];
+	const FVector2D D1 = (Essai.Chemin[1] - Essai.Chemin[0]).GetSafeNormal();
+
+	TArray<FVector2D> Traversee;
+	Traversee.Add(Q0);
+	if (Noeuds[Noeud].RayonIle > 0.0)
+	{
+		// Rond-point : on tourne autour de l'ilot, dans le sens inverse des aiguilles d'une montre
+		const FVector2D Centre = Pos(Noeud);
+		const double Anneau = Noeuds[Noeud].RayonIle + (RayonCarrefour(Noeud) - Noeuds[Noeud].RayonIle) * 0.45;
+		const double A0 = FMath::Atan2(Q0.Y - Centre.Y, Q0.X - Centre.X);
+		double A1 = FMath::Atan2(Q1.Y - Centre.Y, Q1.X - Centre.X);
+		while (A1 <= A0 + 0.3)
+		{
+			A1 += UE_DOUBLE_TWO_PI;
+		}
+		for (double Angle = A0 + 0.2; Angle < A1 - 0.2; Angle += 0.1)
+		{
+			Traversee.Add(Centre + FVector2D(FMath::Cos(Angle), FMath::Sin(Angle)) * Anneau);
+		}
+	}
+	else
+	{
+		// Carrefour simple : une courbe douce de la sortie de rue a l'entree de la suivante
+		const double Ecart = FVector2D::Distance(Q0, Q1) * 0.45;
+		const FVector2D C1 = Q0 + D0 * Ecart;
+		const FVector2D C2 = Q1 - D1 * Ecart;
+		for (int32 i = 1; i < 10; ++i)
+		{
+			const double t = i / 10.0;
+			const double u = 1.0 - t;
+			Traversee.Add(Q0 * (u * u * u) + C1 * (3.0 * u * u * t) + C2 * (3.0 * u * t * t) + Q1 * (t * t * t));
+		}
+	}
+	Traversee.Add(Q1);
+
+	Voiture.Chemin = Traversee;
+	Cumuler(Voiture.Chemin, Voiture.Cumul);
+	Voiture.Avance = 0.0;
+	Voiture.Segment = 0;
+	Voiture.bCarrefour = true;
+	Voiture.ProchaineRue = Suite.X;
+	Voiture.ProchainSens = Suite.Y;
+}
+
+void AGenerateurVille::Echantillon(const FAuto& Voiture, double Distance, int32& Segment, FVector2D& OutP, FVector2D& OutDir)
+{
+	const int32 Nb = Voiture.Chemin.Num();
+	Segment = FMath::Clamp(Segment, 0, Nb - 2);
+	while (Segment + 2 < Nb && Voiture.Cumul[Segment + 1] < Distance)
+	{
+		++Segment;
+	}
+	const FVector2D A = Voiture.Chemin[Segment];
+	const FVector2D B = Voiture.Chemin[Segment + 1];
+	const double Longueur = FMath::Max(Voiture.Cumul[Segment + 1] - Voiture.Cumul[Segment], 0.001);
+	const double t = FMath::Clamp((Distance - Voiture.Cumul[Segment]) / Longueur, 0.0, 1.0);
+	OutP = A + (B - A) * t;
+	OutDir = (B - A).GetSafeNormal();
+}
+
+void AGenerateurVille::CreerCirculation()
+{
+	UWorld* W = GetWorld();
+	HasardCirculation.Initialize(4242);
+	UClass* Classes[NbModelesAutos] = {};
+	for (int32 k = 0; k < NbModelesAutos; ++k)
+	{
+		Classes[k] = LoadClass<AActor>(nullptr, ModelesAutos[k].Classe);
+	}
+	FActorSpawnParameters Parametres;
+	Parametres.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+
+	const TArray<FRue>& Liste = Rues();
+	int32 Essais = 0;
+	while (Circulation.Num() < NbAutos && Essais++ < 500)
+	{
+		const int32 Type = Circulation.Num() % NbModelesAutos;
+		if (!Classes[Type])
+		{
+			continue;
+		}
+		FAuto Nouvelle;
+		TrajetRue(Nouvelle, HasardCirculation.RandRange(0, Liste.Num() - 1), HasardCirculation.RandBool() ? 1 : -1);
+		Nouvelle.Avance = HasardCirculation.FRandRange(0.0, Nouvelle.Cumul.Last());
+		FVector2D P, D;
+		Echantillon(Nouvelle, Nouvelle.Avance, Nouvelle.Segment, P, D);
+		// Pas trop pres d'une autre voiture, ni du depart du joueur
+		bool bLibre = FVector2D::Distance(P, Pos(Etoile)) > 150.0;
+		for (const FAuto& Autre : Circulation)
+		{
+			bLibre &= FVector2D::Distance(P, Autre.Ici) > 40.0;
+		}
+		if (!bLibre)
+		{
+			continue;
+		}
+		Nouvelle.Ici = P;
+		Nouvelle.Cap = D;
+		Nouvelle.Lacet = LacetDe(D);
+		Nouvelle.Facteur = HasardCirculation.FRandRange(0.85, 1.0);
+		Nouvelle.Vitesse = LimiteRue(Nouvelle.Rue) / 3.6 * Nouvelle.Facteur;
+
+		AActor* Acteur = W->SpawnActor<AActor>(Classes[Type], Monde(P, 100.0), FRotator(0.f, Nouvelle.Lacet, 0.f), Parametres);
+		if (!Acteur)
+		{
+			continue;
+		}
+		// Voiture "sur rails" : pas de physique, pas de moteur ; on la deplace nous-memes
+		UPrimitiveComponent* Racine = Cast<UPrimitiveComponent>(Acteur->GetRootComponent());
+		if (Racine)
+		{
+			Racine->SetSimulatePhysics(false);
+		}
+		if (UChaosVehicleMovementComponent* Moteur = Acteur->FindComponentByClass<UChaosVehicleMovementComponent>())
+		{
+			Moteur->SetComponentTickEnabled(false);
+			Moteur->Deactivate();
+		}
+		const FModeleAuto& Modele = ModelesAutos[Type];
+		if (Modele.Dossier && Acteur->GetRootComponent())
+		{
+			TArray<FString> RouesForcees;
+			FString(Modele.RouesForcees).ParseIntoArray(RouesForcees, TEXT(","), true);
+			UCarrosserie* Habillage = NewObject<UCarrosserie>(Acteur);
+			Habillage->SetupAttachment(Acteur->GetRootComponent());
+			Habillage->RegisterComponent();
+			Acteur->AddInstanceComponent(Habillage);
+			Habillage->Construire(Modele.Dossier, RouesForcees, 0.92f, Modele.TourEnPlus);
+		}
+		// Hauteur des roues : le bas de la voiture doit toucher la route
+		Nouvelle.HauteurSol = 40.0;
+		if (Racine)
+		{
+			Racine->UpdateBounds();
+			const double Bas = Racine->Bounds.GetBox().Min.Z;
+			Nouvelle.HauteurSol = FMath::Clamp(Acteur->GetActorLocation().Z - Bas, 0.0, 150.0);
+		}
+		Acteur->SetActorLocation(Monde(P, Nouvelle.HauteurSol + 3.0));
+		Nouvelle.Acteur = Acteur;
+		Circulation.Add(Nouvelle);
+	}
+	Message(FString::Printf(TEXT("Circulation : %d voitures"), Circulation.Num()), FColor::Green, 10.f);
+}
+
+void AGenerateurVille::MettreAJourCirculation(float DeltaSeconds)
+{
+	if (Circulation.Num() == 0 || DeltaSeconds <= 0.f)
+	{
+		return;
+	}
+	const APawn* Joueur = UGameplayStatics::GetPlayerPawn(this, 0);
+	const bool bJoueur = Joueur != nullptr;
+	const FVector2D PositionJoueur = bJoueur ? FVector2D(Joueur->GetActorLocation().X / M, -Joueur->GetActorLocation().Y / M) : FVector2D::ZeroVector;
+
+	for (int32 i = 0; i < Circulation.Num(); ++i)
+	{
+		FAuto& Auto = Circulation[i];
+		if (!Auto.Acteur.IsValid())
+		{
+			continue;
+		}
+
+		// 1. Vitesse voulue : la limitation (30 km/h dans les carrefours), un peu moins selon le conducteur
+		double Cible = (Auto.bCarrefour ? VitesseCarrefour : static_cast<double>(LimiteRue(Auto.Rue))) / 3.6 * Auto.Facteur;
+		// On ralentit en approchant du carrefour
+		if (!Auto.bCarrefour)
+		{
+			const double Reste = Auto.Cumul.Last() - Auto.Avance;
+			if (Reste < 35.0)
+			{
+				Cible = FMath::Min(Cible, FMath::Lerp(VitesseCarrefour / 3.6, Cible, Reste / 35.0));
+			}
+		}
+		// 2. Distance de securite : on regarde ce qu'il y a devant (autres voitures, joueur)
+		const FVector2D Droite(Auto.Cap.Y, -Auto.Cap.X);
+		double Ecart = 1.0e9;
+		auto Regarder = [&](const FVector2D& Autre, bool bMemeSensRequis, const FVector2D& CapAutre)
+		{
+			const FVector2D D = Autre - Auto.Ici;
+			const double Devant = FVector2D::DotProduct(D, Auto.Cap);
+			const double Cote = FMath::Abs(FVector2D::DotProduct(D, Droite));
+			if (Devant > 0.5 && Devant < 50.0 && Cote < 2.8 && (!bMemeSensRequis || FVector2D::DotProduct(CapAutre, Auto.Cap) > 0.2))
+			{
+				Ecart = FMath::Min(Ecart, Devant);
+			}
+		};
+		for (int32 j = 0; j < Circulation.Num(); ++j)
+		{
+			if (j != i && Circulation[j].Acteur.IsValid())
+			{
+				Regarder(Circulation[j].Ici, true, Circulation[j].Cap);
+			}
+		}
+		if (bJoueur)
+		{
+			Regarder(PositionJoueur, false, FVector2D::ZeroVector);
+		}
+		if (Ecart < 50.0)
+		{
+			// S'arreter a ~7 m derriere, garder ~1,5 s d'ecart en roulant
+			Cible = FMath::Min(Cible, FMath::Max(0.0, (Ecart - 7.0) / 1.5));
+		}
+
+		// 3. Acceleration douce, freinage plus franc
+		if (Auto.Vitesse < Cible)
+		{
+			Auto.Vitesse = FMath::Min(Cible, Auto.Vitesse + 2.5 * DeltaSeconds);
+		}
+		else
+		{
+			Auto.Vitesse = FMath::Max(Cible, Auto.Vitesse - (Ecart < 15.0 ? 12.0 : 6.0) * DeltaSeconds);
+		}
+
+		// 4. Avance sur le trajet ; au bout : carrefour, puis rue suivante
+		Auto.Avance += Auto.Vitesse * DeltaSeconds;
+		int32 Garde = 0;
+		while (Auto.Avance >= Auto.Cumul.Last() && Garde++ < 4)
+		{
+			const double Surplus = Auto.Avance - Auto.Cumul.Last();
+			if (Auto.bCarrefour)
+			{
+				TrajetRue(Auto, Auto.ProchaineRue, Auto.ProchainSens);
+			}
+			else
+			{
+				TrajetCarrefour(Auto);
+			}
+			Auto.Avance = Surplus;
+		}
+		FVector2D P, D;
+		Echantillon(Auto, Auto.Avance, Auto.Segment, P, D);
+		Auto.Ici = P;
+		if (!D.IsNearlyZero())
+		{
+			Auto.Cap = D;
+		}
+		// Le cap tourne en douceur (pas d'a-coups aux points du trajet)
+		Auto.Lacet = FMath::FixedTurn(Auto.Lacet, LacetDe(Auto.Cap), 120.f * DeltaSeconds);
+		Auto.Acteur->SetActorLocationAndRotation(Monde(P, Auto.HauteurSol + 3.0), FRotator(0.f, Auto.Lacet, 0.f));
+	}
+}
+
+void AGenerateurVille::PositionsCirculation(TArray<FVector2D>& Out) const
+{
+	Out.Reset();
+	for (const FAuto& Auto : Circulation)
+	{
+		if (Auto.Acteur.IsValid())
+		{
+			Out.Add(Auto.Ici);
+		}
+	}
 }

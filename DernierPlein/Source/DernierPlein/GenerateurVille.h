@@ -37,8 +37,11 @@ public:
 	/** Position (m, X est / Y nord) de l'objectif en cours, pour la mini-carte. Faux si la partie est finie. */
 	bool PositionObjectif(FVector2D& Out) const;
 
-	/** Limitation de vitesse (km/h) de la rue la plus proche d'une position du monde (cm). Pour la future circulation. */
+	/** Limitation de vitesse (km/h) de la rue la plus proche d'une position du monde (cm). */
 	int32 LimiteVitesse(const FVector& PositionMonde) const;
+
+	/** Positions (m, X est / Y nord) des voitures de la circulation, pour la mini-carte. */
+	void PositionsCirculation(TArray<FVector2D>& Out) const;
 
 private:
 	// --- Construction ---
@@ -84,6 +87,34 @@ private:
 
 	// --- Limitations de vitesse ---
 	void PlacerLimitations();
+
+	// --- Circulation : des voitures qui suivent les rues, a droite, a la vitesse limite ---
+	struct FAuto
+	{
+		TWeakObjectPtr<AActor> Acteur;
+		TArray<FVector2D> Chemin;     // trajet en cours (m) : une rue, ou la traversee d'un carrefour
+		TArray<double> Cumul;         // longueur cumulee du trajet (m)
+		double Avance = 0.0;          // distance parcourue sur le trajet (m)
+		int32 Segment = 0;
+		bool bCarrefour = false;
+		int32 Rue = -1;               // rue en cours (ou d'ou l'on vient, dans un carrefour)
+		int32 Sens = 1;               // +1 : de A vers B, -1 : de B vers A
+		int32 ProchaineRue = -1;
+		int32 ProchainSens = 1;
+		double Vitesse = 0.0;         // m/s
+		double Facteur = 1.0;         // chaque conducteur roule entre 85 et 100 % de la limite
+		double HauteurSol = 0.0;      // cm entre l'origine de la voiture et le bas des roues
+		FVector2D Ici = FVector2D::ZeroVector;
+		FVector2D Cap = FVector2D(1.0, 0.0);
+		float Lacet = 0.f;
+	};
+	TArray<FAuto> Circulation;
+	FRandomStream HasardCirculation;
+	void CreerCirculation();
+	void MettreAJourCirculation(float DeltaSeconds);
+	void TrajetRue(FAuto& Voiture, int32 IndexRue, int32 SensRue) const;
+	void TrajetCarrefour(FAuto& Voiture);
+	static void Echantillon(const FAuto& Voiture, double Distance, int32& Segment, FVector2D& OutP, FVector2D& OutDir);
 	bool PointLibre(const FVector2D& P, double Marge, bool bAutoriserParc = false) const;
 
 	UPROPERTY()

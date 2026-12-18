@@ -12,6 +12,7 @@
 #include "ChaosWheeledVehicleMovementComponent.h"
 #include "ChaosVehicleWheel.h"
 #include "Camera/CameraComponent.h"
+#include "GameFramework/SpringArmComponent.h"
 #include "Components/PrimitiveComponent.h"
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
@@ -271,6 +272,9 @@ void UPartieSubsystem::Tick(float DeltaTime)
 				{
 					Corps->AddForce(-Voiture->GetActorForwardVector() * FMath::Sign(Vitesse) * 900.f * Frein, NAME_None, true);
 				}
+
+				// --- Direction a la souris (remplace Q / D) ---
+				DirectionSouris(Voiture, Mouvement, DeltaTime);
 
 				// --- Conduite arcade ---
 				ConduiteArcade(Voiture, Mouvement, Corps, Vitesse, DeltaTime);
@@ -676,6 +680,72 @@ void UPartieSubsystem::CreerInterface(UWorld& InWorld)
 				})
 			]
 		]
+		// En bas au centre : "DRIFT" et la position du volant (souris)
+		+ SOverlay::Slot()
+		.HAlign(HAlign_Center)
+		.VAlign(VAlign_Bottom)
+		.Padding(FMargin(0.f, 0.f, 0.f, 26.f))
+		[
+			SNew(SVerticalBox)
+			+ SVerticalBox::Slot()
+			.AutoHeight()
+			.HAlign(HAlign_Center)
+			.Padding(0.f, 0.f, 0.f, 6.f)
+			[
+				SNew(STextBlock)
+				.Font(FCoreStyle::GetDefaultFontStyle("Bold", 22))
+				.ColorAndOpacity(FLinearColor(1.f, 0.55f, 0.05f))
+				.ShadowOffset(FVector2D(2.f, 2.f))
+				.Text(FText::FromString(TEXT("DRIFT")))
+				.Visibility_Lambda([Self]() { return Self.IsValid() && Self->bDrift ? EVisibility::HitTestInvisible : EVisibility::Hidden; })
+			]
+			+ SVerticalBox::Slot()
+			.AutoHeight()
+			[
+				SNew(SBox)
+				.WidthOverride(LargeurVolant)
+				.HeightOverride(10.f)
+				[
+					SNew(SOverlay)
+					+ SOverlay::Slot()
+					[
+						SNew(SBorder)
+						.BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush"))
+						.BorderBackgroundColor(FLinearColor(0.f, 0.f, 0.f, 0.45f))
+					]
+					+ SOverlay::Slot()
+					.HAlign(HAlign_Center)
+					[
+						SNew(SBox)
+						.WidthOverride(2.f)
+						[
+							SNew(SBorder)
+							.BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush"))
+							.BorderBackgroundColor(FLinearColor(1.f, 1.f, 1.f, 0.6f))
+						]
+					]
+					+ SOverlay::Slot()
+					.HAlign(HAlign_Left)
+					[
+						SNew(SBox)
+						.Padding_Lambda([Self]() -> FMargin
+						{
+							const float V = Self.IsValid() ? Self->VolantApplique : 0.f;
+							return FMargin((LargeurVolant - 12.f) * 0.5f * (1.f + V), 0.f, 0.f, 0.f);
+						})
+						[
+							SNew(SBox)
+							.WidthOverride(12.f)
+							[
+								SNew(SBorder)
+								.BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush"))
+								.BorderBackgroundColor(FLinearColor(0.10f, 0.45f, 1.f, 1.f))
+							]
+						]
+					]
+				]
+			]
+		]
 		// Bandeau au centre (changement de zone, panne)
 		+ SOverlay::Slot()
 		.HAlign(HAlign_Center)
@@ -806,7 +876,7 @@ void UPartieSubsystem::ConduiteArcade(APawn* Voiture, UChaosVehicleMovementCompo
 	const FVector V = Corps->GetPhysicsLinearVelocity();
 	const float Lateral = FVector::DotProduct(V, Droite);
 	const float Gaz = Mouvement->GetThrottleInput();
-	const float Volant = Mouvement->GetSteeringInput();
+	const float Volant = VolantApplique;
 
 	// Touche de drift : Shift gauche (ou gachette droite de manette), a partir de ~30 km/h
 	APlayerController* PC = UGameplayStatics::GetPlayerController(Monde, 0);
@@ -854,5 +924,48 @@ void UPartieSubsystem::ConduiteArcade(APawn* Voiture, UChaosVehicleMovementCompo
 			Roues->SetWheelFrictionMultiplier(i, FrictionsOrigine[i] * ((bDrift && bArriere) ? 0.4f : 1.f));
 		}
 		bDriftApplique = bDrift;
+	}
+}
+
+void UPartieSubsystem::DirectionSouris(APawn* Voiture, UChaosVehicleMovementComponent* Mouvement, float DeltaTime)
+{
+	APlayerController* PC = UGameplayStatics::GetPlayerController(GetWorld(), 0);
+	if (!PC)
+	{
+		return;
+	}
+	// La souris deplace un "volant virtuel" (de -1 a +1) ; il reste ou on le laisse, avec un leger
+	// retour au centre quand la souris ne bouge pas
+	float DX = 0.f, DY = 0.f;
+	PC->GetInputMouseDelta(DX, DY);
+	VolantSouris = FMath::Clamp(VolantSouris + DX * SensibiliteSouris, -1.f, 1.f);
+	if (FMath::Abs(DX) < 0.01f)
+	{
+		VolantSouris = FMath::FInterpConstantTo(VolantSouris, 0.f, DeltaTime, 0.35f);
+	}
+	// Les roues suivent progressivement (de tout droit a braquees a fond en ~0,4 s) : pas d'a-coups
+	VolantApplique = FMath::FInterpConstantTo(VolantApplique, VolantSouris, DeltaTime, 2.5f);
+	Mouvement->SetSteeringInput(VolantApplique);
+
+	// La souris ne doit plus faire tourner la camera : on la garde derriere la voiture
+	if (CameraReglee.Get() != Voiture)
+	{
+		CameraReglee = Voiture;
+		Bras.Reset();
+		RotationsBras.Reset();
+		TArray<USpringArmComponent*> Trouves;
+		Voiture->GetComponents(Trouves);
+		for (USpringArmComponent* B : Trouves)
+		{
+			Bras.Add(B);
+			RotationsBras.Add(B->GetRelativeRotation());
+		}
+	}
+	for (int32 i = 0; i < Bras.Num(); ++i)
+	{
+		if (USpringArmComponent* B = Cast<USpringArmComponent>(Bras[i].Get()))
+		{
+			B->SetRelativeRotation(RotationsBras[i]);
+		}
 	}
 }

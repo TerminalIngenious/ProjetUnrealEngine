@@ -21,6 +21,7 @@
 #include "Engine/SkyLight.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/StaticMeshActor.h"
+#include "Engine/CollisionProfile.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "GameFramework/Pawn.h"
@@ -195,6 +196,16 @@ namespace
 
 	double LongueurRue(int32 Rue) { return Traces()[Rue].Longueur; }
 
+	int32 LimiteRue(int32 Index)
+	{
+		const FRue& R = Rues()[Index];
+		if (R.A >= P1 && R.B >= P1)
+		{
+			return 70; // peripherique
+		}
+		return R.Largeur >= 18.0 ? 50 : 30;
+	}
+
 	/** Point et direction de la rue a une distance s (m) de son debut. */
 	void Echantillonner(int32 Rue, double s, FVector2D& P, FVector2D& Dir)
 	{
@@ -264,6 +275,13 @@ namespace
 		Echantillonner(Ruelles[k].RueA, Ruelles[k].SA, A, Dir);
 		Echantillonner(Ruelles[k].RueB, Ruelles[k].SB, B, Dir);
 	}
+
+	/**
+	 * Limitations de vitesse (km/h), comme a Paris : 70 sur le peripherique, 50 sur les grands axes
+	 * (18 m et plus), 30 dans les rues plus etroites et les ruelles.
+	 */
+	int32 LimiteRue(int32 Index);
+	constexpr int32 LimiteRuelles = 30;
 
 	float LacetDe(const FVector2D& Dir)
 	{
@@ -359,6 +377,7 @@ namespace
 	constexpr double DistanceVisible = 1100.0; // les immeubles plus loin sont caches (m)
 	constexpr double RayonObjectif = 45.0;     // m
 	constexpr float FacteurConsommation = 0.45f;
+	constexpr double SeuilCasse = 1500.0;       // cm/s (~55 km/h) : au-dessus, on renverse lampadaires et panneaux
 
 	FVector2D Pos(int32 N) { return Noeuds[N].P; }
 
@@ -902,6 +921,7 @@ namespace
 			Pastille = MakeUnique<FSlateRoundedBoxBrush>(FLinearColor::White, 11.f);
 			Point = MakeUnique<FSlateRoundedBoxBrush>(FLinearColor::White, 7.f);
 			Petit = MakeUnique<FSlateRoundedBoxBrush>(FLinearColor::White, 4.f);
+			Limitation = MakeUnique<FSlateRoundedBoxBrush>(FLinearColor::White, 18.f);
 		}
 
 		virtual int32 OnPaint(const FPaintArgs& Args, const FGeometry& Geo, const FSlateRect& Culling, FSlateWindowElementList& Out,
@@ -1009,6 +1029,19 @@ namespace
 					FString(TEXT("N")), Police, ESlateDrawEffect::None, FLinearColor::White);
 			}
 
+			// Limitation de vitesse de la rue ou on roule (panneau rond en bas a droite de la carte)
+			if (V && Voiture)
+			{
+				const FVector2f PL = C + FVector2f(R * 0.74f, R * 0.74f);
+				Boite(Out, Layer + 10, Geo, PL, 18.f, Limitation.Get(), FLinearColor(0.97f, 0.97f, 0.97f));
+				Cercle(Out, Layer + 11, Geo, PL, 15.5f, 4.5f, FLinearColor(0.80f, 0.04f, 0.04f));
+				const int32 Limite = V->LimiteVitesse(Voiture->GetActorLocation());
+				const FSlateFontInfo Police = FCoreStyle::GetDefaultFontStyle("Bold", 11);
+				const FString Texte = FString::FromInt(Limite);
+				FSlateDrawElement::MakeText(Out, Layer + 12, Geo.ToPaintGeometry(FVector2f(24.f, 18.f), FSlateLayoutTransform(PL - FVector2f(8.5f, 9.f))),
+					Texte, Police, ESlateDrawEffect::None, FLinearColor::Black);
+			}
+
 			// La fleche bleue, toujours vers le haut
 			{
 				const TArray<FVector2f> Fleche = { { 0.f, -13.f }, { 10.f, 11.f }, { 0.f, 5.f }, { -10.f, 11.f } };
@@ -1017,16 +1050,16 @@ namespace
 				{
 					Grande.Add(FVector2f(P.X * 1.35f, P.Y * 1.35f + 0.5f));
 				}
-				Remplir(Out, Layer + 12, Geo, C, Grande, FLinearColor::White);
-				Remplir(Out, Layer + 13, Geo, C, Fleche, FLinearColor(0.10f, 0.45f, 1.0f));
+				Remplir(Out, Layer + 13, Geo, C, Grande, FLinearColor::White);
+				Remplir(Out, Layer + 14, Geo, C, Fleche, FLinearColor(0.10f, 0.45f, 1.0f));
 			}
-			return Layer + 13;
+			return Layer + 14;
 		}
 
 	private:
 		TWeakObjectPtr<AGenerateurVille> Ville;
 		FDonneesCarte Donnees;
-		TUniquePtr<FSlateRoundedBoxBrush> Disque, Pastille, Point, Petit;
+		TUniquePtr<FSlateRoundedBoxBrush> Disque, Pastille, Point, Petit, Limitation;
 		mutable FVector2D Ici = FVector2D::ZeroVector;
 		mutable FVector2D Avant = FVector2D(0.0, 1.0);
 
@@ -1258,6 +1291,7 @@ void AGenerateurVille::BeginPlay()
 	PlanterArbresEtLampadaires();
 	CalculerItineraires();
 	PlacerPanneaux();
+	PlacerLimitations();
 	PlacerJeu();
 	CreerAffichage();
 
@@ -1320,10 +1354,120 @@ UInstancedStaticMeshComponent* AGenerateurVille::Couche(UStaticMesh* Mesh, const
 	return Ism;
 }
 
-void AGenerateurVille::Pave(UInstancedStaticMeshComponent* Ism, const FVector& Centre, const FVector& Taille, float Lacet, float Tangage)
+int32 AGenerateurVille::Pave(UInstancedStaticMeshComponent* Ism, const FVector& Centre, const FVector& Taille, float Lacet, float Tangage)
 {
 	// Les formes de base font 100 cm de cote
-	Ism->AddInstance(FTransform(FRotator(Tangage, Lacet, 0.f), Centre, Taille / 100.0), true);
+	return Ism->AddInstance(FTransform(FRotator(Tangage, Lacet, 0.f), Centre, Taille / 100.0), true);
+}
+
+int32 AGenerateurVille::NouveauCassable(const FVector2D& P)
+{
+	FCassable C;
+	C.P = P;
+	const int32 Index = Cassables.Add(C);
+	CasesCassables.FindOrAdd(FIntPoint(FMath::FloorToInt(P.X / 20.0), FMath::FloorToInt(P.Y / 20.0))).Add(Index);
+	return Index;
+}
+
+void AGenerateurVille::AjouterPiece(int32 Cassable, UInstancedStaticMeshComponent* Ism, int32 Instance)
+{
+	if (Cassables.IsValidIndex(Cassable) && Ism && Instance != INDEX_NONE)
+	{
+		Cassables[Cassable].Pieces.Add(TPair<UInstancedStaticMeshComponent*, int32>(Ism, Instance));
+	}
+}
+
+void AGenerateurVille::CasserObjets(float DeltaSeconds)
+{
+	APawn* V = UGameplayStatics::GetPlayerPawn(this, 0);
+	UPrimitiveComponent* Corps = V ? Cast<UPrimitiveComponent>(V->GetRootComponent()) : nullptr;
+	if (!Corps || !Corps->IsSimulatingPhysics())
+	{
+		return;
+	}
+	const FVector Vitesse = Corps->GetPhysicsLinearVelocity();
+	const double V2D = Vitesse.Size2D();
+	if (V2D < SeuilCasse)
+	{
+		return; // trop lent : on cogne, on ne casse pas
+	}
+	const FVector Ici = V->GetActorLocation();
+	const FVector Avant = V->GetActorForwardVector().GetSafeNormal2D();
+	const FVector Droite(-Avant.Y, Avant.X, 0.0);
+	const FVector2D IciM(Ici.X / M, -Ici.Y / M);
+	const FIntPoint Case(FMath::FloorToInt(IciM.X / 20.0), FMath::FloorToInt(IciM.Y / 20.0));
+	const double Devant = 240.0 + V2D * DeltaSeconds * 2.0; // on anticipe un peu, pour ne pas se faire stopper net
+	for (int32 dx = -1; dx <= 1; ++dx)
+	{
+		for (int32 dy = -1; dy <= 1; ++dy)
+		{
+			const TArray<int32>* Liste = CasesCassables.Find(Case + FIntPoint(dx, dy));
+			if (!Liste)
+			{
+				continue;
+			}
+			for (int32 i : *Liste)
+			{
+				if (Cassables[i].bCasse)
+				{
+					continue;
+				}
+				const FVector D = Monde(Cassables[i].P, Ici.Z) - Ici;
+				const double X = FVector::DotProduct(D, Avant);
+				const double Y = FVector::DotProduct(D, Droite);
+				if (X > -230.0 && X < Devant && FMath::Abs(Y) < 125.0)
+				{
+					Casser(i, Vitesse);
+					Corps->SetPhysicsLinearVelocity(Corps->GetPhysicsLinearVelocity() * 0.94f); // petit choc
+				}
+			}
+		}
+	}
+}
+
+void AGenerateurVille::Casser(int32 Index, const FVector& VitesseVoiture)
+{
+	FCassable& C = Cassables[Index];
+	C.bCasse = true;
+	FActorSpawnParameters Parametres;
+	Parametres.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	for (const TPair<UInstancedStaticMeshComponent*, int32>& Piece : C.Pieces)
+	{
+		UInstancedStaticMeshComponent* Ism = Piece.Key;
+		FTransform T;
+		if (!Ism || !Ism->GetInstanceTransform(Piece.Value, T, true))
+		{
+			continue;
+		}
+		// Un debris qui vole (physique), a la place de l'instance
+		if (AStaticMeshActor* Debris = GetWorld()->SpawnActor<AStaticMeshActor>(AStaticMeshActor::StaticClass(), T.GetLocation(), T.Rotator(), Parametres))
+		{
+			UStaticMeshComponent* Forme = Debris->GetStaticMeshComponent();
+			Forme->SetMobility(EComponentMobility::Movable);
+			Forme->SetStaticMesh(Ism->GetStaticMesh());
+			Forme->SetMaterial(0, Ism->GetMaterial(0));
+			Debris->SetActorScale3D(T.GetScale3D());
+			Forme->SetCollisionProfileName(UCollisionProfile::PhysicsActor_ProfileName);
+			Forme->SetCollisionResponseToChannel(ECC_Vehicle, ECR_Ignore); // la voiture passe a travers les debris
+			Forme->SetCollisionResponseToChannel(ECC_Pawn, ECR_Ignore);
+			Forme->SetSimulatePhysics(true);
+			Forme->SetMassOverrideInKg(NAME_None, 60.f, true);
+			const FVector Pousse = VitesseVoiture * FMath::FRandRange(0.55f, 0.85f) + FVector(FMath::FRandRange(-150.f, 150.f), FMath::FRandRange(-150.f, 150.f), FMath::FRandRange(250.f, 500.f));
+			Forme->AddImpulse(Pousse, NAME_None, true);
+			Forme->AddAngularImpulseInDegrees(FVector(FMath::FRandRange(-400.f, 400.f), FMath::FRandRange(-400.f, 400.f), FMath::FRandRange(-200.f, 200.f)), NAME_None, true);
+			Debris->SetLifeSpan(15.f);
+		}
+		// L'instance d'origine part sous terre (sans changer les numeros des autres)
+		T.SetLocation(T.GetLocation() - FVector(0.0, 0.0, 100000.0));
+		Ism->UpdateInstanceTransform(Piece.Value, T, true, true, true);
+	}
+	for (const TWeakObjectPtr<USceneComponent>& Extra : C.Extras)
+	{
+		if (Extra.IsValid())
+		{
+			Extra->SetVisibility(false, true);
+		}
+	}
 }
 
 bool AGenerateurVille::PointLibre(const FVector2D& P, double Marge, bool bAutoriserParc) const
@@ -2357,8 +2501,9 @@ void AGenerateurVille::PlanterArbresEtLampadaires()
 						continue;
 					}
 					const double H = Hasard.FRandRange(9.0, 12.0);
-					Pave(Tronc, Monde(P, H * 0.4 * M), FVector(0.45 * M, 0.45 * M, H * 0.8 * M));
-					Pave(Feuillage, Monde(P, H * M), FVector(H * 0.6 * M, H * 0.6 * M, H * 0.55 * M));
+					const int32 Arbre = NouveauCassable(P);
+					AjouterPiece(Arbre, Tronc, Pave(Tronc, Monde(P, H * 0.4 * M), FVector(0.45 * M, 0.45 * M, H * 0.8 * M)));
+					AjouterPiece(Arbre, Feuillage, Pave(Feuillage, Monde(P, H * M), FVector(H * 0.6 * M, H * 0.6 * M, H * 0.55 * M)));
 				}
 			}
 			// Lampadaires (decales par rapport aux arbres)
@@ -2371,8 +2516,9 @@ void AGenerateurVille::PlanterArbresEtLampadaires()
 				{
 					continue;
 				}
-				Pave(Mat, Monde(P, 2.5 * M), FVector(0.18 * M, 0.18 * M, 5.0 * M));
-				Pave(Lanterne, Monde(P, 5.2 * M), FVector(0.55 * M, 0.55 * M, 0.7 * M));
+				const int32 Lampe = NouveauCassable(P);
+				AjouterPiece(Lampe, Mat, Pave(Mat, Monde(P, 2.5 * M), FVector(0.18 * M, 0.18 * M, 5.0 * M)));
+				AjouterPiece(Lampe, Lanterne, Pave(Lanterne, Monde(P, 5.2 * M), FVector(0.55 * M, 0.55 * M, 0.7 * M)));
 			}
 		}
 	}
@@ -2485,8 +2631,9 @@ void AGenerateurVille::PlacerPanneaux()
 				continue;
 			}
 			const float Lacet = static_cast<float>(FMath::RadiansToDegrees(FMath::Atan2(-Dir.Y, Dir.X)));
-			Pave(Poteau, Monde(P, 1.6 * M), FVector(0.12 * M, 0.12 * M, 3.2 * M));
-			Pave(Plaque, Monde(P, 3.6 * M), FVector(0.1 * M, 4.2 * M, 1.4 * M), Lacet);
+			const int32 Panneau = NouveauCassable(P);
+			AjouterPiece(Panneau, Poteau, Pave(Poteau, Monde(P, 1.6 * M), FVector(0.12 * M, 0.12 * M, 3.2 * M)));
+			AjouterPiece(Panneau, Plaque, Pave(Plaque, Monde(P, 3.6 * M), FVector(0.1 * M, 4.2 * M, 1.4 * M), Lacet));
 
 			for (int32 Face = 0; Face < 2; ++Face)
 			{
@@ -2502,9 +2649,108 @@ void AGenerateurVille::PlacerPanneaux()
 				const float Sens = Face == 0 ? 180.f : 0.f; // face vers le carrefour, puis l'autre face
 				const FVector2D Devant = P + Dir * (Face == 0 ? -0.07 : 0.07);
 				Ecrit->SetWorldLocationAndRotation(Monde(Devant, 3.6 * M), FRotator(0.f, Lacet + Sens, 0.f));
+				Cassables[Panneau].Extras.Add(Ecrit);
 			}
 		}
 	}
+}
+
+void AGenerateurVille::PlacerLimitations()
+{
+	// Panneaux ronds a la francaise : poteau gris, disque blanc cercle de rouge, chiffre noir.
+	// Un a chaque entree de rue (a droite, tourne vers les voitures qui arrivent du carrefour).
+	UInstancedStaticMeshComponent* Poteau = Couche(Cylindre, FLinearColor(0.45f, 0.45f, 0.45f), true);
+	UInstancedStaticMeshComponent* Rouge = Couche(Cylindre, FLinearColor(0.75f, 0.03f, 0.03f), false);
+	UInstancedStaticMeshComponent* Blanc = Couche(Cylindre, FLinearColor(0.92f, 0.92f, 0.92f), false);
+
+	auto Poser = [&](const FVector2D& P, const FVector2D& Dir, int32 Limite)
+	{
+		if (DistanceSeine(P) < LargeurSeine * 0.5 + 2.0 || DistanceAuxCarrefours(P) < 1.0)
+		{
+			return;
+		}
+		const float Lacet = LacetDe(Dir);
+		const double Haut = 2.4;
+		const int32 Panneau = NouveauCassable(P);
+		AjouterPiece(Panneau, Poteau, Pave(Poteau, Monde(P, Haut * 0.5 * M), FVector(0.08 * M, 0.08 * M, Haut * M)));
+		AjouterPiece(Panneau, Rouge, Pave(Rouge, Monde(P, (Haut + 0.3) * M), FVector(0.75 * M, 0.75 * M, 0.04 * M), Lacet, 90.f));
+		AjouterPiece(Panneau, Blanc, Pave(Blanc, Monde(P, (Haut + 0.3) * M), FVector(0.56 * M, 0.56 * M, 0.06 * M), Lacet, 90.f));
+
+		UTextRenderComponent* Ecrit = NewObject<UTextRenderComponent>(this);
+		Ecrit->SetupAttachment(RootComponent);
+		Ecrit->RegisterComponent();
+		AddInstanceComponent(Ecrit);
+		Ecrit->SetText(FText::AsNumber(Limite));
+		Ecrit->SetTextRenderColor(FColor::Black);
+		Ecrit->SetHorizontalAlignment(EHTA_Center);
+		Ecrit->SetVerticalAlignment(EVRTA_TextCenter);
+		Ecrit->SetWorldSize(30.f);
+		Ecrit->SetCastShadow(false);
+		// Face aux voitures qui arrivent (elles roulent dans le sens Dir)
+		Ecrit->SetWorldLocationAndRotation(Monde(P - Dir * 0.045, (Haut + 0.3) * M), FRotator(0.f, Lacet + 180.f, 0.f));
+		Cassables[Panneau].Extras.Add(Ecrit);
+	};
+
+	const TArray<FRue>& Liste = Rues();
+	for (int32 Index = 0; Index < Liste.Num(); ++Index)
+	{
+		const FRue& R = Liste[Index];
+		for (const int32 Noeud : { R.A, R.B })
+		{
+			FVector2D Axe, Dir;
+			Sortie(Index, Noeud, RayonCarrefour(Noeud) + 22.0, Axe, Dir);
+			const FVector2D Droite(Dir.Y, -Dir.X);
+			Poser(Axe + Droite * (R.Largeur * 0.5 + 1.2), Dir, LimiteRue(Index));
+		}
+	}
+	for (int32 k = 0; k < NbRuelles; ++k)
+	{
+		FVector2D A, B;
+		BoutsRuelle(k, A, B);
+		const FVector2D Dir = (B - A).GetSafeNormal();
+		const double DebutA = Liste[Ruelles[k].RueA].Largeur * 0.5 + 10.0;
+		const double DebutB = Liste[Ruelles[k].RueB].Largeur * 0.5 + 10.0;
+		Poser(A + Dir * DebutA + FVector2D(Dir.Y, -Dir.X) * (LargeurRuelle * 0.5 + 0.8), Dir, LimiteRuelles);
+		Poser(B - Dir * DebutB + FVector2D(-Dir.Y, Dir.X) * (LargeurRuelle * 0.5 + 0.8), -Dir, LimiteRuelles);
+	}
+}
+
+int32 AGenerateurVille::LimiteVitesse(const FVector& PositionMonde) const
+{
+	const FVector2D P(PositionMonde.X / M, -PositionMonde.Y / M);
+	double Meilleure = TNumericLimits<double>::Max();
+	int32 Limite = 50;
+	const TArray<FRue>& Liste = Rues();
+	const TArray<FTrace>& Tr = Traces();
+	for (int32 i = 0; i < Liste.Num(); ++i)
+	{
+		const FTrace& T = Tr[i];
+		if (P.X < T.Min.X - 60.0 || P.X > T.Max.X + 60.0 || P.Y < T.Min.Y - 60.0 || P.Y > T.Max.Y + 60.0)
+		{
+			continue;
+		}
+		for (int32 k = 0; k + 1 < T.Points.Num(); ++k)
+		{
+			const double D = DistanceSegment(P, T.Points[k], T.Points[k + 1]) - Liste[i].Largeur * 0.5;
+			if (D < Meilleure)
+			{
+				Meilleure = D;
+				Limite = LimiteRue(i);
+			}
+		}
+	}
+	for (int32 k = 0; k < NbRuelles; ++k)
+	{
+		FVector2D A, B;
+		BoutsRuelle(k, A, B);
+		const double D = DistanceSegment(P, A, B) - LargeurRuelle * 0.5;
+		if (D < Meilleure)
+		{
+			Meilleure = D;
+			Limite = LimiteRuelles;
+		}
+	}
+	return Limite;
 }
 
 // =============================================================================================
@@ -2650,6 +2896,7 @@ void AGenerateurVille::Tick(float DeltaSeconds)
 
 	PoserImmeubles();
 	MettreAJourVisibilite();
+	CasserObjets(DeltaSeconds);
 }
 
 void AGenerateurVille::MettreAJourVisibilite()

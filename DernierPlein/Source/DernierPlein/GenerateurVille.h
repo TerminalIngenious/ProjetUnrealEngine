@@ -37,6 +37,9 @@ public:
 	/** Position (m, X est / Y nord) de l'objectif en cours, pour la mini-carte. Faux si la partie est finie. */
 	bool PositionObjectif(FVector2D& Out) const;
 
+	/** Limitation de vitesse (km/h) de la rue la plus proche d'une position du monde (cm). Pour la future circulation. */
+	int32 LimiteVitesse(const FVector& PositionMonde) const;
+
 private:
 	// --- Construction ---
 	void PreparerLumiere();
@@ -62,7 +65,25 @@ private:
 	UMaterialInstanceDynamic* Materiau(const FLinearColor& Couleur);
 	UInstancedStaticMeshComponent* Couche(UStaticMesh* Mesh, const FLinearColor& Couleur, bool bCollision);
 	/** Ajoute un pave (dimensions en cm, centre en cm). */
-	void Pave(UInstancedStaticMeshComponent* Ism, const FVector& Centre, const FVector& Taille, float Lacet = 0.f, float Tangage = 0.f);
+	int32 Pave(UInstancedStaticMeshComponent* Ism, const FVector& Centre, const FVector& Taille, float Lacet = 0.f, float Tangage = 0.f);
+
+	// --- Objets cassables (lampadaires, panneaux, arbres) : renverses si on les percute vite ---
+	struct FCassable
+	{
+		FVector2D P;                                                   // position (m)
+		TArray<TPair<UInstancedStaticMeshComponent*, int32>> Pieces;   // instances qui le composent
+		TArray<TWeakObjectPtr<USceneComponent>> Extras;                // textes, etc. (caches quand il casse)
+		bool bCasse = false;
+	};
+	TArray<FCassable> Cassables;
+	TMap<FIntPoint, TArray<int32>> CasesCassables;
+	int32 NouveauCassable(const FVector2D& P);
+	void AjouterPiece(int32 Cassable, UInstancedStaticMeshComponent* Ism, int32 Instance);
+	void CasserObjets(float DeltaSeconds);
+	void Casser(int32 Index, const FVector& VitesseVoiture);
+
+	// --- Limitations de vitesse ---
+	void PlacerLimitations();
 	bool PointLibre(const FVector2D& P, double Marge, bool bAutoriserParc = false) const;
 
 	UPROPERTY()

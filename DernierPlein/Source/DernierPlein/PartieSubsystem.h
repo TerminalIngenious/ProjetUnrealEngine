@@ -113,6 +113,17 @@ private:
 	bool bDrift = false;
 	bool bDriftApplique = false;
 
+	/** Direction a la souris : volant virtuel (-1 a 1), et ce qui est vraiment applique aux roues (progressif). */
+	void DirectionSouris(class APawn* Voiture, class UChaosVehicleMovementComponent* Mouvement, float DeltaTime);
+	float VolantSouris = 0.f;
+	float VolantApplique = 0.f;
+	/** Deplacement de souris pour braquer a fond (plus petit = plus sensible). */
+	static constexpr float SensibiliteSouris = 1.f / 220.f;
+	static constexpr float LargeurVolant = 260.f;
+	TWeakObjectPtr<UObject> CameraReglee;
+	TArray<TWeakObjectPtr<UObject>> Bras;
+	TArray<FRotator> RotationsBras;
+
 	TSharedPtr<SWidget> Interface;
 	TSharedPtr<SWidget> EcranFin;
 	TWeakObjectPtr<UGameViewportClient> Viewport;

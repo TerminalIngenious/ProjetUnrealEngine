@@ -1825,6 +1825,7 @@ void AGenerateurVille::ConstruireImmeubles()
 		FVector Centre = FVector::ZeroVector; // centre de la boite par rapport a l'origine de l'acteur
 		FVector Taille = FVector::ZeroVector; // en m
 		double Bas = 0.0;                     // bas de la boite par rapport a l'origine (cm)
+		double BasBoite = 0.0;                // bas de la boite entiere (pour la fiche)
 		double Echelle = 1.0;                 // reduction appliquee (immeubles moyens ramenes a la hauteur parisienne)
 	};
 	TArray<FModele> Tous;
@@ -1854,6 +1855,7 @@ void AGenerateurVille::ConstruireImmeubles()
 		}
 		FBox Boite(ForceInit);
 		int32 NbMorceaux = 0;
+		TMap<int32, FVector2D> Bas; // par tranche de 50 cm : (poids des morceaux qui commencent la, plus bas Z)
 		// Les morceaux du batiment, y compris ceux des acteurs enfants (rez-de-chaussee, devantures...)
 		TArray<UStaticMeshComponent*> Meshes;
 		Essai->GetComponents(Meshes);
@@ -1888,6 +1890,53 @@ void AGenerateurVille::ConstruireImmeubles()
 			}
 			Boite += B;
 			++NbMorceaux;
+			// Le bas de chaque morceau (chaque instance pour les meshes instancies), pese par sa largeur
+			const FBox Forme = Mesh->GetStaticMesh()->GetBounds().GetBox();
+			auto Noter = [&Bas](const FBox& P)
+			{
+				const double Poids = FMath::Min(FMath::Max(P.GetSize().X, P.GetSize().Y), 3000.0);
+				const int32 Case = FMath::FloorToInt(P.Min.Z / 50.0);
+				FVector2D& Entree = Bas.FindOrAdd(Case, FVector2D(0.0, P.Min.Z));
+				Entree.X += Poids;
+				Entree.Y = FMath::Min(Entree.Y, P.Min.Z);
+			};
+			if (const UInstancedStaticMeshComponent* Ism = Cast<UInstancedStaticMeshComponent>(Mesh))
+			{
+				for (int32 i = 0; i < Ism->GetInstanceCount(); ++i)
+				{
+					FTransform T;
+					if (Ism->GetInstanceTransform(i, T, true))
+					{
+						Noter(Forme.TransformBy(T));
+					}
+				}
+			}
+			else
+			{
+				Noter(B);
+			}
+		}
+		// Le vrai pied de l'immeuble : la plus basse "rangee" de morceaux qui pese au moins 30 % de la rangee
+		// la plus fournie. Les quelques morceaux isoles plus bas (tuyaux, aides, socles d'un autre kit) sont
+		// ignores : c'etaient eux qui faisaient flotter les tours de La Defense de plusieurs metres.
+		double Pied = Boite.Min.Z;
+		{
+			double Max = 0.0;
+			for (const TPair<int32, FVector2D>& Case : Bas)
+			{
+				Max = FMath::Max(Max, Case.Value.X);
+			}
+			TArray<int32> Cases;
+			Bas.GetKeys(Cases);
+			Cases.Sort();
+			for (int32 Case : Cases)
+			{
+				if (Bas[Case].X >= 0.3 * Max)
+				{
+					Pied = Bas[Case].Y;
+					break;
+				}
+			}
 		}
 		for (AActor* Enfant : Enfants)
 		{
@@ -1904,7 +1953,8 @@ void AGenerateurVille::ConstruireImmeubles()
 		Modele.Classe = Classe;
 		Modele.Centre = Boite.GetCenter();
 		Modele.Taille = Boite.GetSize() / M;
-		Modele.Bas = Boite.Min.Z;
+		Modele.Bas = Pied;
+		Modele.BasBoite = Boite.Min.Z;
 		Tous.Add(Modele);
 	}
 	NbModeles = Tous.Num();
@@ -1952,7 +2002,7 @@ void AGenerateurVille::ConstruireImmeubles()
 	// Fiche des modeles, dans le dossier du projet (ModelesVille.txt)
 	for (const FModele& Mo : Tous)
 	{
-		Fiche += FString::Printf(TEXT("%-52s %5.0f x %5.0f x %5.0f   bas %6.0f cm   %s\n"), *Mo.Nom, Mo.Taille.X, Mo.Taille.Y, Mo.Taille.Z, Mo.Bas,
+		Fiche += FString::Printf(TEXT("%-52s %5.0f x %5.0f x %5.0f   pied %6.0f cm (boite %6.0f)   %s\n"), *Mo.Nom, Mo.Taille.X, Mo.Taille.Y, Mo.Taille.Z, Mo.Bas, Mo.BasBoite,
 			Paris.ContainsByPredicate([&Mo](const FModele& X) { return X.Nom == Mo.Nom && X.Echelle == 1.0; }) ? TEXT("Paris") : TEXT("La Defense"));
 	}
 	Fiche += TEXT("\n") + Reduits;

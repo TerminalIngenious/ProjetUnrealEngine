@@ -9,6 +9,8 @@
 #include "VoyageReel.h"
 #include "GenerateurVille.h"
 #include "ChaosVehicleMovementComponent.h"
+#include "ChaosWheeledVehicleMovementComponent.h"
+#include "ChaosVehicleWheel.h"
 #include "Camera/CameraComponent.h"
 #include "Components/PrimitiveComponent.h"
 #include "Engine/Engine.h"
@@ -269,6 +271,9 @@ void UPartieSubsystem::Tick(float DeltaTime)
 				{
 					Corps->AddForce(-Voiture->GetActorForwardVector() * FMath::Sign(Vitesse) * 900.f * Frein, NAME_None, true);
 				}
+
+				// --- Conduite arcade ---
+				ConduiteArcade(Voiture, Mouvement, Corps, Vitesse, DeltaTime);
 
 				// Flou de mouvement : rien en ville a petite vitesse, puis de plus en plus fort (courbe qui s'accelere)
 				// jusqu'a ~180 km/h. Applique sur la camera de la voiture (passe devant les reglages de la map).
@@ -755,4 +760,99 @@ void UPartieSubsystem::AfficherEcranFin()
 		];
 
 	Viewport->AddViewportWidgetContent(EcranFin.ToSharedRef(), 50);
+}
+
+void UPartieSubsystem::ConduiteArcade(APawn* Voiture, UChaosVehicleMovementComponent* Mouvement, UPrimitiveComponent* Corps, float Vitesse, float DeltaTime)
+{
+	UWorld* Monde = GetWorld();
+	const UFuelSubsystem* Essence = Monde ? Monde->GetSubsystem<UFuelSubsystem>() : nullptr;
+	const bool bPanne = Essence && Essence->EstEnPanne();
+	UChaosWheeledVehicleMovementComponent* Roues = Cast<UChaosWheeledVehicleMovementComponent>(Mouvement);
+
+	// Une fois par voiture : moteur bien plus puissant, et on retient l'adherence d'origine des roues
+	if (VoitureReglee.Get() != Voiture)
+	{
+		VoitureReglee = Voiture;
+		FrictionsOrigine.Reset();
+		bDriftApplique = false;
+		if (Roues)
+		{
+			Roues->SetMaxEngineTorque(Roues->EngineSetup.MaxTorque * 1.8f);
+			for (int32 i = 0; i < Roues->Wheels.Num(); ++i)
+			{
+				FrictionsOrigine.Add(Roues->Wheels[i] ? Roues->Wheels[i]->FrictionForceMultiplier : 1.f);
+			}
+		}
+	}
+
+	// Au sol ? (au moins 2 roues qui touchent)
+	bool bAuSol = true;
+	if (Roues && Roues->Wheels.Num() > 0)
+	{
+		int32 Contacts = 0;
+		for (int32 i = 0; i < Roues->Wheels.Num(); ++i)
+		{
+			if (Roues->GetWheelState(i).bInContact)
+			{
+				++Contacts;
+			}
+		}
+		bAuSol = Contacts >= 2;
+	}
+
+	const FVector Avant = Voiture->GetActorForwardVector();
+	const FVector Droite = Voiture->GetActorRightVector();
+	const FVector Haut = Voiture->GetActorUpVector();
+	const FVector V = Corps->GetPhysicsLinearVelocity();
+	const float Lateral = FVector::DotProduct(V, Droite);
+	const float Gaz = Mouvement->GetThrottleInput();
+	const float Volant = Mouvement->GetSteeringInput();
+
+	// Touche de drift : Shift gauche (ou gachette droite de manette), a partir de ~30 km/h
+	APlayerController* PC = UGameplayStatics::GetPlayerController(Monde, 0);
+	const bool bTouche = PC && (PC->IsInputKeyDown(EKeys::LeftShift) || PC->IsInputKeyDown(EKeys::Gamepad_RightShoulder));
+	bDrift = bTouche && bAuSol && !bPanne && Vitesse > 850.f;
+
+	if (bAuSol && !bPanne)
+	{
+		// 1. Acceleration bien plus vive, jusqu'a ~230 km/h
+		const float VMax = 6400.f;
+		if (Gaz > 0.05f && Vitesse > -200.f && Vitesse < VMax)
+		{
+			Corps->AddForce(Avant * (700.f * Gaz * (1.f - FMath::Max(Vitesse, 0.f) / VMax)), NAME_None, true);
+		}
+
+		// 2. Adherence : on efface la glisse laterale (beaucoup moins en drift, pour que l'arriere decroche)
+		const float Adherence = bDrift ? 0.6f : 3.5f;
+		Corps->AddForce(-Droite * (Lateral * Adherence), NAME_None, true);
+
+		// 3. Appui aerodynamique : la voiture reste collee a la route a haute vitesse
+		Corps->AddForce(-Haut * FMath::Min(Vitesse * Vitesse * 1.2e-5f, 1200.f), NAME_None, true);
+
+		// 4. Direction vive : on vise une vitesse de rotation selon le volant (limitee a haute vitesse
+		//    pour ne pas partir en toupie). En drift, la voiture pivote bien plus.
+		const float VitesseMs = FMath::Abs(Vitesse) / 100.f;
+		const float Reactivite = FMath::Clamp(VitesseMs / 12.f, 0.f, 1.f);
+		const float RotationMax = bDrift ? FMath::Min(2.2f, 26.f / FMath::Max(VitesseMs, 1.f)) : FMath::Min(1.4f, 13.f / FMath::Max(VitesseMs, 1.f));
+		const float Cible = Volant * RotationMax * Reactivite * (Vitesse >= 0.f ? 1.f : -1.f);
+		const float Actuelle = FVector::DotProduct(Corps->GetPhysicsAngularVelocityInRadians(), Haut);
+		Corps->AddTorqueInRadians(Haut * ((Cible - Actuelle) * 5.f * Reactivite), NAME_None, true);
+
+		// 5. En drift, on garde de la vitesse si on accelere
+		if (bDrift && Gaz > 0.05f)
+		{
+			Corps->AddForce(Avant * (350.f * Gaz), NAME_None, true);
+		}
+	}
+
+	// Roues arriere qui glissent pendant le drift
+	if (Roues && FrictionsOrigine.Num() == Roues->Wheels.Num() && bDrift != bDriftApplique)
+	{
+		for (int32 i = 0; i < Roues->Wheels.Num(); ++i)
+		{
+			const bool bArriere = i >= Roues->Wheels.Num() / 2;
+			Roues->SetWheelFrictionMultiplier(i, FrictionsOrigine[i] * ((bDrift && bArriere) ? 0.4f : 1.f));
+		}
+		bDriftApplique = bDrift;
+	}
 }

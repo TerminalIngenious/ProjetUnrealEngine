@@ -106,6 +106,13 @@ private:
 	/** FOV de la camera a l'arret (lu au premier passage). */
 	float FovBase = -1.f;
 
+	/** Conduite arcade : acceleration, adherence, direction vive, appui, et drift (Shift gauche). */
+	void ConduiteArcade(class APawn* Voiture, class UChaosVehicleMovementComponent* Mouvement, class UPrimitiveComponent* Corps, float Vitesse, float DeltaTime);
+	TWeakObjectPtr<UObject> VoitureReglee;
+	TArray<float> FrictionsOrigine;
+	bool bDrift = false;
+	bool bDriftApplique = false;
+
 	TSharedPtr<SWidget> Interface;
 	TSharedPtr<SWidget> EcranFin;
 	TWeakObjectPtr<UGameViewportClient> Viewport;

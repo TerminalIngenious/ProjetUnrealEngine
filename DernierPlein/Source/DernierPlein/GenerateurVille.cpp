@@ -2051,7 +2051,14 @@ void AGenerateurVille::ConstruireImmeubles()
 					FTransform T;
 					if (Ism->GetInstanceTransform(i, T, true))
 					{
-						Noter(Forme.TransformBy(T));
+						// (boite transformee a la main : FBox::TransformBy entre en conflit avec notre constante M)
+						FBox Instance(ForceInit);
+						for (int32 Coin = 0; Coin < 8; ++Coin)
+						{
+							const FVector Local((Coin & 1) ? Forme.Max.X : Forme.Min.X, (Coin & 2) ? Forme.Max.Y : Forme.Min.Y, (Coin & 4) ? Forme.Max.Z : Forme.Min.Z);
+							Instance += T.TransformPosition(Local);
+						}
+						Noter(Instance);
 					}
 				}
 			}
